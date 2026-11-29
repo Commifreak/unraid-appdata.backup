@@ -13,7 +13,7 @@ class ABVerify {
     /** dmesg lines that report a hardware fault, not the MCE and EDAC lines every boot prints */
     const KERNEL_FAULT = '/\[Hardware Error\]|\bEDAC MC\d+: \d+ [CU]E\b|Memory failure: /';
 
-    /** Logs the cause $output points to, and the kernel's hardware errors to the debug log; $stopped: the container did not run during its backup */
+    /** Logs the cause $output points to, and the kernel's hardware errors to the debug log; $stopped: the container was stopped for its backup, so it did not write to what tar read */
     public static function explain(array $output, bool $stopped) {
         $hint = self::hint($output, $stopped);
         if ($hint !== '') {
