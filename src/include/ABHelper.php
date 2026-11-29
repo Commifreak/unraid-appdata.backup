@@ -6,6 +6,7 @@ require_once __DIR__ . '/ABSettings.php';
 require_once __DIR__ . '/ABSnapshot.php';
 require_once __DIR__ . '/ABIntegrity.php';
 require_once __DIR__ . '/ABSteps.php';
+require_once __DIR__ . '/ABVerify.php';
 
 /**
  * This is a helper class for some useful things
@@ -641,9 +642,7 @@ class ABHelper {
         if ($resultcode > 0) {
             self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
 
-            /**
-             * Special debug: The creation was ok but verification failed: Something is accessing docker files! List docker info for this container
-             */
+            // Debug log: what still holds files open in the volumes
             foreach ($volumes as $volume) {
                 $output = null;
                 exec("lsof -nl +D " . escapeshellarg($volume), $output);
@@ -680,9 +679,9 @@ class ABHelper {
             }
             if ($resultcode > 0) {
                 self::backupLog("tar verification failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
-                /**
-                 * Special debug: The creation was ok but verification failed: Something is accessing docker files! List docker info for this container
-                 */
+                ABVerify::explain($output, $containerSettings['dontStop'] != 'yes');
+
+                // Debug log: what still holds files open in the volumes, and the container's state now
                 foreach ($volumes as $volume) {
                     $output = null;
                     exec("lsof -nl +D " . escapeshellarg($volume), $output);
