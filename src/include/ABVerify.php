@@ -7,8 +7,9 @@ require_once __DIR__ . '/ABHelper.php';
 /** What a failed tar --diff points to, in plain words for the log */
 class ABVerify {
 
-    /** tar's own lines when it cannot read the archive back (tar names itself as it was started, e.g. /usr/bin/tar); a failing decompressor shows as "Child returned status" */
-    const UNREADABLE = '~^\S*tar: (Skipping to next header|This does not look like a tar archive|Unexpected EOF in archive|Child returned status)~';
+    /** Lines that show the archive did not read back intact: tar's own (it names itself as started, e.g. /usr/bin/tar), gzip's and zstd's integrity errors.
+        Not "Child returned status": a decompressor that fails for another reason, such as too little memory, prints it too */
+    const UNREADABLE = '~^\S*tar: (Skipping to next header|This does not look like a tar archive|Unexpected EOF in archive)|^gzip: stdin: (invalid compressed data|unexpected end of file)|: (Decoding error \(\d+\) : (Data corruption detected|Restored data doesn\'t match checksum)|Read error \(\d+\) : premature end)~';
 
     /** dmesg lines that report a hardware fault, not the MCE and EDAC lines every boot prints */
     const KERNEL_FAULT = '/\[Hardware Error\]|\bEDAC MC\d+: \d+ [CU]E\b|Memory failure: /';
@@ -28,7 +29,7 @@ class ABVerify {
             return 'The archive is damaged: tar could not read it back intact. Files that change during a backup do not cause this. Check the server\'s memory (RAM) with Memtest86+, and the disks or share that hold the backups.';
         }
         if (!$stopped) {
-            return ''; // a running container can rewrite a file within the second tar read it, keeping its time stamp
+            return ''; // a running container can write to a file while tar reads it back, after tar checked its time stamp
         }
 
         $found = [];
@@ -42,7 +43,8 @@ class ABVerify {
         if ($untouched === 0) {
             return '';
         }
-        return ($untouched === 1 ? '1 file differs' : "$untouched files differ") . ' from the archive although size and time stamp are unchanged. A write almost always changes the time stamp, so the data was most likely damaged, for example by faulty memory (RAM): check it with Memtest86+. The other possible cause is a program that wrote to them in the same second they were read, such as a container that shares the folder.';
+        [$count, $it] = $untouched === 1 ? ['1 file differs', 'it'] : ["$untouched files differ", 'them'];
+        return "$count from the archive, but tar found the same size and time stamp. Possible causes: damaged data, for example from faulty memory (RAM): check it with Memtest86+. Or a program wrote to $it while tar read $it back, or kept the old time stamp, such as a container that shares the folder.";
     }
 
     /** The debug log's line on the hardware errors in the kernel's log (the last 20), or what dmesg said when it failed */
