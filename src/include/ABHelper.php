@@ -128,7 +128,9 @@ class ABHelper {
 
             $output = $resultcode = null;
             self::backupLog("Executing script $cmd...");
-            exec($cmd, $output, $resultcode);
+            ABIntegrity::whileScript(function () use ($cmd, &$output, &$resultcode) {
+                exec($cmd, $output, $resultcode);
+            });
             self::backupLog(self::dump($script . " CODE: " . $resultcode . ", output", $output), self::LOGLEVEL_DEBUG);
             self::backupLog("Script executed!");
 
@@ -560,7 +562,7 @@ class ABHelper {
                 $count += count($note['items']);
             }
             $names = array_keys($containers);
-            $shown = implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? ' and ' . (count($names) - 3) . ' more' : '');
+            $shown = self::firstOf($names, 3);
             sleep(1); // Unraid's notify drops a second notification of the same event within the same second
             self::backupLog("$lead ($count): " . implode('; ', $list), self::LOGLEVEL_WARN, true, false, "$count " . ($count === 1 ? $one : $many) . " ($shown) - see the backup log");
         }
@@ -631,6 +633,7 @@ class ABHelper {
         $output = $resultcode = null;
         exec(ABSnapshot::command("tar " . $finalTarOptions, $volumes) . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         self::backupLog("Tar out: " . implode('; ', $output), self::LOGLEVEL_DEBUG);
+        ABIntegrity::wrote($destination);
 
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
@@ -791,6 +794,7 @@ class ABHelper {
             return false;
         }
 
+        ABIntegrity::wrote($target);
         self::backupLog("Flash backup created!");
         if (!empty($abSettings->flashBackupCopy)) {
             self::backupLog("Copying the flash backup to '{$abSettings->flashBackupCopy}' as well...");
@@ -958,6 +962,11 @@ class ABHelper {
             }
         }
         return false;
+    }
+
+    /** The first $max of $names, then "and N more" for the rest */
+    public static function firstOf(array $names, int $max): string {
+        return implode(', ', array_slice($names, 0, $max)) . (count($names) > $max ? ' and ' . (count($names) - $max) . ' more' : '');
     }
 
     /** $seconds as "3 s", "4 min 12 s" or "1 h 2 min" */
