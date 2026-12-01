@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.02b1">
-        <!ENTITY sha256    "65dec2a1386012005a703d9780f2fec95c72838f1ce8814ebfcd7399984d09fd">
+        <!ENTITY version   "2026.12.02b2">
+        <!ENTITY sha256    "95ba0f3213ec6849aa3597c5962e184470e7fac1b836768900d369487972dcf6">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,8 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.02b2
+- 🩹 Fix verify failing with "Cannot stat" for a volume outside /mnt and /boot (an external one with "Save external volumes?" on, or a source folder elsewhere), which failed the run and skipped retention
 ###2026.12.02b1
 - ➕ A warning when an archive is removed while a user's script runs and nothing named after it is left in the set
 - 🩹 Fix a failed verify blaming a running container when the archive itself is damaged: the log says so and to check the RAM and the disks, and names files that changed without a new time stamp
