@@ -49,7 +49,8 @@ class ABIntegrity {
         $added   = array_diff($after, $before);
         $removed = array_diff($before, $after);
         array_push(self::$unverified, ...array_filter($added, fn($name) => self::copyOf($name, self::$unverified))); // moved or copied
-        array_push(self::$lost, ...array_filter(array_intersect($removed, self::$written), fn($gone) => !array_filter($added, fn($name) => self::copyOf($name, [$gone]))));
+        self::$lost = array_merge(self::$lost, array_intersect($removed, self::$written));
+        self::$lost = array_values(array_filter(self::$lost, fn($gone) => !array_filter($added, fn($name) => self::copyOf($name, [$gone])))); // replaced, or put back by a later script
         self::$written     = array_values(array_diff(self::$written, $removed));
         self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
         if ($removed) {
