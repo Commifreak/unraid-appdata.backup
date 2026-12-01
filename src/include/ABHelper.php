@@ -596,7 +596,8 @@ class ABHelper {
 
         $destination = $destination . "/" . $container['Name'] . '.tar';
 
-        $tarVerifyOptions = array_merge($tarExcludes, ['--diff']);      // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
+        // -P: tar -c stored absolute names; without it --diff reads them from the cwd, /usr/local/emhttp on Unraid (local_prepend.php)
+        $tarVerifyOptions = array_merge($tarExcludes, ['--diff', '-P']); // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
         $tarOptions       = array_merge($tarExcludes, ['-c', '-P']);    // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
 
         if ($abSettings->ignoreExclusionCase == 'yes') {
