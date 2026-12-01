@@ -23,7 +23,7 @@ class ABIntegrity {
     /** @var array Names that appeared in the set while a user's script ran: the set's own too, but one that is gone by the flush is no error */
     private static array $fromScripts = [];
 
-    /** @var array Names this run wrote that went while a user's script ran, with nothing named after them in their place */
+    /** @var array Names this run wrote that went while a user's script ran: lostWarning() decides at the end whether something took their place */
     private static array $lost = [];
 
     /** Called once this run has made its set's folder */
@@ -49,8 +49,7 @@ class ABIntegrity {
         $added   = array_diff($after, $before);
         $removed = array_diff($before, $after);
         array_push(self::$unverified, ...array_filter($added, fn($name) => self::copyOf($name, self::$unverified))); // moved or copied
-        self::$lost = array_merge(self::$lost, array_intersect($removed, self::$written));
-        self::$lost = array_values(array_filter(self::$lost, fn($gone) => !array_filter($added, fn($name) => self::copyOf($name, [$gone])))); // replaced, or put back by a later script
+        array_push(self::$lost, ...array_intersect($removed, self::$written));
         self::$written     = array_values(array_diff(self::$written, $removed));
         self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
         if ($removed) {
@@ -68,9 +67,11 @@ class ABIntegrity {
         return false;
     }
 
-    /** The warning that names the files this run wrote that went while a script ran, with nothing named after them in their place, or '' */
+    /** The warning that names the files this run wrote that went while a script ran and have nothing named after them in the set now, or '' */
     public static function lostWarning(): string {
-        return self::$lost ? "Files this backup wrote were removed while a user's script ran, and nothing named after them took their place, so this backup has no copy of: " . implode(', ', array_unique(self::$lost)) : '';
+        $names = self::names() ?? [];
+        $lost  = array_filter(array_unique(self::$lost), fn($gone) => !array_filter($names, fn($name) => self::copyOf($name, [$gone])));
+        return $lost ? "Files this backup wrote were removed while a user's script ran, and nothing named after them is in the set now, so this backup has no copy of: " . implode(', ', $lost) : '';
     }
 
     /** The warning that names the files in the set this run did not write, or '' when there are none */
