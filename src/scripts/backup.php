@@ -194,9 +194,11 @@ foreach (glob("/boot/config/plugins/dockerMan/templates-user/*") as $xmlFile) {
     if ($abSettings->schedule === 'extra' && !in_array((string)(@simplexml_load_file($xmlFile)->Name ?? ''), $abSettings->extraContainers, true)) {
         continue;
     }
-    if (copy($xmlFile, $abDestination . '/' . basename($xmlFile))) {
-        ABIntegrity::wrote($xmlFile);
+    $xmlCopy = $abDestination . '/' . basename($xmlFile);
+    if (copy($xmlFile, $xmlCopy)) {
+        ABIntegrity::wrote($xmlCopy);
     } else {
+        @unlink($xmlCopy); // a full disk leaves a part copy
         $xmlNotCopied[] = basename($xmlFile);
     }
 }

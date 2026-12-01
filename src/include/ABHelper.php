@@ -128,7 +128,7 @@ class ABHelper {
 
             $output = $resultcode = null;
             self::backupLog("Executing script $cmd...");
-            ABIntegrity::whileScript($args, function () use ($cmd, &$output, &$resultcode) {
+            ABIntegrity::whileScript(function () use ($cmd, &$output, &$resultcode) {
                 exec($cmd, $output, $resultcode);
             });
             self::backupLog(self::dump($script . " CODE: " . $resultcode . ", output", $output), self::LOGLEVEL_DEBUG);

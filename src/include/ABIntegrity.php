@@ -17,8 +17,11 @@ class ABIntegrity {
     /** @var string|null The set this run writes, once its folder exists */
     private static ?string $set = null;
 
-    /** @var array Names in the set that this run wrote, or that its scripts added: only these get checksums and are flushed */
+    /** @var array Names this run wrote into the set: only these and $fromScripts get checksums and are flushed */
     private static array $written = [];
+
+    /** @var array Names a user's script added to the set: the set's own too, but one that is gone by the flush was the script's to remove */
+    private static array $fromScripts = [];
 
     /** Called once this run has made its set's folder */
     public static function start(string $set) {
@@ -32,13 +35,23 @@ class ABIntegrity {
         }
     }
 
-    /** Runs a user's script given $args. One given the set's path may change the set (e.g. encrypt an archive): what it adds or removes there counts as the set's own */
-    public static function whileScript(array $args, callable $run) {
-        $before = in_array(self::$set, $args, true) ? self::names() : null;
+    /** Runs a user's script, which may change the set (e.g. encrypt an archive): what it adds there is the set's own, what it removes is no longer */
+    public static function whileScript(callable $run) {
+        $before = self::names();
         $run();
-        $after = $before === null ? null : self::names();
-        if ($before !== null && $after !== null) {
-            self::$written = array_values(array_diff(array_merge(self::$written, array_diff($after, $before)), array_diff($before, $after)));
+        $after = self::names();
+        if ($before === null || $after === null) {
+            return;
+        }
+        $added   = array_diff($after, $before);
+        $removed = array_diff($before, $after);
+        if (array_intersect($removed, self::$unverified)) {
+            array_push(self::$unverified, ...$added); // e.g. an encrypted copy of an archive that gets no checksum
+        }
+        self::$written     = array_values(array_diff(self::$written, $removed));
+        self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
+        if ($removed) {
+            ABHelper::backupLog("Removed from the set while a script ran: " . implode(', ', $removed), ABHelper::LOGLEVEL_DEBUG);
         }
     }
 
@@ -48,7 +61,7 @@ class ABIntegrity {
         if ($names === null) {
             return "Cannot list " . self::$set . ", so files that another program put there cannot be named";
         }
-        $foreign = array_values(array_diff($names, self::$written, [self::FILE]));
+        $foreign = array_values(array_diff($names, self::own(), [self::FILE]));
         if (!$foreign) {
             return '';
         }
@@ -56,15 +69,20 @@ class ABIntegrity {
             . implode(', ', array_slice($foreign, 0, 5)) . (count($foreign) > 5 ? ' and ' . (count($foreign) - 5) . ' more' : '');
     }
 
-    /** What to flush: the files this run wrote, FILE and the set's folder. A written file that is gone fails the run, as the set lacks it */
+    /** What to flush: the set's own files that are still there, FILE and the set's folder. One this run wrote that is gone fails the run, as the set lacks it */
     public static function flushList(): array {
-        $paths   = array_map(fn($name) => self::$set . "/$name", array_values(array_unique(self::$written)));
-        $missing = array_filter($paths, fn($path) => !file_exists($path));
+        $missing = array_values(array_filter(array_unique(self::$written), fn($name) => !file_exists(self::$set . "/$name")));
         if ($missing) {
-            ABHelper::backupLog("This backup wrote these files into " . self::$set . ", but something removed them during the run: " . implode(', ', array_map('basename', $missing)), ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("This backup wrote these files into " . self::$set . ", but something removed them during the run: " . implode(', ', $missing), ABHelper::LOGLEVEL_ERR);
             ABHelper::$errorOccured = true;
         }
-        return array_merge(array_diff($paths, $missing), array_filter([self::$set . '/' . self::FILE], 'is_file'), [self::$set]);
+        $paths = array_filter(array_map(fn($name) => self::$set . "/$name", self::own()), 'file_exists');
+        return array_merge($paths, array_filter([self::$set . '/' . self::FILE], 'is_file'), [self::$set]);
+    }
+
+    /** The names of the set's own files: what this run wrote and what its scripts added */
+    private static function own(): array {
+        return array_values(array_unique(array_merge(self::$written, self::$fromScripts)));
     }
 
     /** Every name in the set, dot files too (rsync's temporary files start with a dot), or null when it cannot be listed or there is no set yet */
@@ -74,13 +92,13 @@ class ABIntegrity {
     }
 
     /**
-     * Writes FILE into the set, in sha256sum -c format, for the files this run wrote except the unverified ones
+     * Writes FILE into the set, in sha256sum -c format, for the set's own files except the unverified ones
      * @return void
      */
     public static function writeChecksums() {
         $timer = time();
         $lines = [];
-        foreach (array_unique(self::$written) as $name) {
+        foreach (self::own() as $name) {
             if (ABHelper::abortRequested()) {
                 return;
             }
