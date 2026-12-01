@@ -45,8 +45,8 @@ class ABIntegrity {
         }
         $added   = array_diff($after, $before);
         $removed = array_diff($before, $after);
-        foreach (array_intersect($removed, self::$unverified) as $gone) {
-            array_push(self::$unverified, ...array_filter($added, fn($name) => str_starts_with($name, $gone))); // e.g. bravo.tar.enc for bravo.tar
+        foreach (self::$unverified as $source) {
+            array_push(self::$unverified, ...array_filter($added, fn($name) => str_starts_with($name, $source))); // e.g. bravo.tar.enc for bravo.tar, moved or copied
         }
         self::$written     = array_values(array_diff(self::$written, $removed));
         self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
@@ -113,8 +113,10 @@ class ABIntegrity {
                 ABHelper::$errorOccured = true;
                 continue;
             }
-            $lines[] = "$hash  $name";
+            $lines[$name] = "$hash  $name";
         }
+        // a file that went while the others were hashed is not flushed (flushList), so it is not listed either
+        $lines   = array_filter($lines, fn($name) => file_exists(self::$set . "/$name"), ARRAY_FILTER_USE_KEY);
         $content = implode("\n", $lines) . "\n";
         if (file_put_contents(self::$set . '/' . self::FILE, $content) !== strlen($content)) {
             ABHelper::backupLog("Writing " . self::FILE . " failed!", ABHelper::LOGLEVEL_ERR);
