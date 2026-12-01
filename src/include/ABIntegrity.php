@@ -23,7 +23,7 @@ class ABIntegrity {
     /** @var array Names that appeared in the set while a user's script ran: the set's own too, but one that is gone by the flush is no error */
     private static array $fromScripts = [];
 
-    /** @var array Names this run wrote that went while a user's script ran: lostWarning() decides at the end whether something took their place */
+    /** @var array Names this run wrote that went while a user's script ran: lostWarning() decides, just before the flush, whether something took their place */
     private static array $lost = [];
 
     /** Called once this run has made its set's folder */
@@ -69,8 +69,12 @@ class ABIntegrity {
 
     /** The warning that names the files this run wrote that went while a script ran and have nothing named after them in the set now, or '' */
     public static function lostWarning(): string {
-        $names = self::names() ?? [];
-        $lost  = array_filter(array_unique(self::$lost), fn($gone) => !array_filter($names, fn($name) => self::copyOf($name, [$gone])));
+        $removed = array_unique(self::$lost);
+        $names   = $removed ? self::names() : [];
+        if ($names === null) {
+            return "Cannot list " . self::$set . ", so it cannot be checked whether anything took the place of these files this backup wrote, removed while a user's script ran: " . implode(', ', $removed);
+        }
+        $lost = array_filter($removed, fn($gone) => !array_filter($names, fn($name) => self::copyOf($name, [$gone])));
         return $lost ? "Files this backup wrote were removed while a user's script ran, and nothing named after them is in the set now, so this backup has no copy of: " . implode(', ', $lost) : '';
     }
 

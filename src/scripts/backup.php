@@ -380,9 +380,6 @@ if ($abSettings->backsUpExtraFiles()) {
 
 end:
 
-if (($lost = ABIntegrity::lostWarning()) !== '') {
-    ABHelper::backupLog($lost, ABHelper::LOGLEVEL_WARN);
-}
 if (!$setCreated || !is_dir($abDestination)) {
     ABHelper::$errorOccured = true; // an early exit made no backup set, so nothing below may treat the run as clean
 } elseif (!ABHelper::$errorOccured) {
@@ -391,6 +388,10 @@ if (!$setCreated || !is_dir($abDestination)) {
         ABHelper::backupLog($foreign, ABHelper::LOGLEVEL_WARN);
     }
     ABIntegrity::writeChecksums();
+    // after the checksums, so it sees the set the flush sees
+    if (($lost = ABIntegrity::lostWarning()) !== '') {
+        ABHelper::backupLog($lost, ABHelper::LOGLEVEL_WARN);
+    }
     // Retention deletes older sets, so this one goes to disk first
     ABHelper::backupLog("Flushing the backup to disk...");
     if (($said = ABHelper::flush(ABIntegrity::flushList())) !== null && !ABHelper::abortRequested()) { // an abort is handled below
