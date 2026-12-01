@@ -380,6 +380,9 @@ if ($abSettings->backsUpExtraFiles()) {
 
 end:
 
+if (($lost = ABIntegrity::lostWarning()) !== '') {
+    ABHelper::backupLog($lost, ABHelper::LOGLEVEL_WARN);
+}
 if (!$setCreated || !is_dir($abDestination)) {
     ABHelper::$errorOccured = true; // an early exit made no backup set, so nothing below may treat the run as clean
 } elseif (!ABHelper::$errorOccured) {

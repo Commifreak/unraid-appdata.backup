@@ -23,6 +23,9 @@ class ABIntegrity {
     /** @var array Names that appeared in the set while a user's script ran: the set's own too, but one that is gone by the flush is no error */
     private static array $fromScripts = [];
 
+    /** @var array Names this run wrote that went while a user's script ran, with nothing named after them in their place */
+    private static array $lost = [];
+
     /** Called once this run has made its set's folder */
     public static function start(string $set) {
         self::$set = $set;
@@ -45,14 +48,28 @@ class ABIntegrity {
         }
         $added   = array_diff($after, $before);
         $removed = array_diff($before, $after);
-        foreach (self::$unverified as $source) {
-            array_push(self::$unverified, ...array_filter($added, fn($name) => str_starts_with($name, $source))); // e.g. bravo.tar.enc for bravo.tar, moved or copied
-        }
+        array_push(self::$unverified, ...array_filter($added, fn($name) => self::copyOf($name, self::$unverified))); // moved or copied
+        array_push(self::$lost, ...array_filter(array_intersect($removed, self::$written), fn($gone) => !array_filter($added, fn($name) => self::copyOf($name, [$gone]))));
         self::$written     = array_values(array_diff(self::$written, $removed));
         self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
         if ($removed) {
             ABHelper::backupLog("Removed from the set while a script ran: " . implode(', ', $removed));
         }
+    }
+
+    /** Whether $name is a copy of one of $sources: named after it, as bravo.tar.enc after bravo.tar */
+    private static function copyOf(string $name, array $sources): bool {
+        foreach ($sources as $source) {
+            if (str_starts_with($name, $source)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The warning that names the files this run wrote that went while a script ran, with nothing named after them in their place, or '' */
+    public static function lostWarning(): string {
+        return self::$lost ? "Files this backup wrote were removed while a user's script ran, and nothing named after them took their place, so this backup has no copy of: " . implode(', ', array_unique(self::$lost)) : '';
     }
 
     /** The warning that names the files in the set this run did not write, or '' when there are none */
