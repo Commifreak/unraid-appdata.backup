@@ -128,7 +128,9 @@ class ABHelper {
 
             $output = $resultcode = null;
             self::backupLog("Executing script $cmd...");
-            exec($cmd, $output, $resultcode);
+            ABIntegrity::whileScript($args, function () use ($cmd, &$output, &$resultcode) {
+                exec($cmd, $output, $resultcode);
+            });
             self::backupLog(self::dump($script . " CODE: " . $resultcode . ", output", $output), self::LOGLEVEL_DEBUG);
             self::backupLog("Script executed!");
 
@@ -631,6 +633,9 @@ class ABHelper {
         $output = $resultcode = null;
         exec(ABSnapshot::command("tar " . $finalTarOptions, $volumes) . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         self::backupLog("Tar out: " . implode('; ', $output), self::LOGLEVEL_DEBUG);
+        if (is_file($destination)) {
+            ABIntegrity::wrote($destination);
+        }
 
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
@@ -791,6 +796,7 @@ class ABHelper {
             return false;
         }
 
+        ABIntegrity::wrote($target);
         self::backupLog("Flash backup created!");
         if (!empty($abSettings->flashBackupCopy)) {
             self::backupLog("Copying the flash backup to '{$abSettings->flashBackupCopy}' as well...");

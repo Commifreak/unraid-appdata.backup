@@ -131,12 +131,16 @@ if (!mkdir($abDestination)) {
     goto end;
 }
 $setCreated = true;
+ABIntegrity::start($abDestination);
 
 // Retention tells the two types of set apart by this marker (ABSettings::flashOnlySet): without it, it would count this set wrongly
-if ($abSettings->flashOnly() && @file_put_contents($abDestination . '/' . ABSettings::FLASH_ONLY_MARKER, '') === false) {
-    ABHelper::backupLog("Cannot mark the new set as Flash only, so retention could not tell it apart: stopping", ABHelper::LOGLEVEL_ERR);
-    ABHelper::$errorOccured = true;
-    goto end;
+if ($abSettings->flashOnly()) {
+    if (@file_put_contents($abDestination . '/' . ABSettings::FLASH_ONLY_MARKER, '') === false) {
+        ABHelper::backupLog("Cannot mark the new set as Flash only, so retention could not tell it apart: stopping", ABHelper::LOGLEVEL_ERR);
+        ABHelper::$errorOccured = true;
+        goto end;
+    }
+    ABIntegrity::wrote(ABSettings::FLASH_ONLY_MARKER);
 }
 
 if (ABHelper::abortRequested()) {
@@ -184,12 +188,20 @@ ABHelper::backupLog("Sorted Stop : " . implode(", ", array_column($sortedStopCon
 ABHelper::backupLog("Sorted Start: " . implode(", ", array_column($sortedStartContainers, 'Name')), ABHelper::LOGLEVEL_DEBUG);
 
 ABHelper::backupLog($abSettings->schedule === 'extra' ? "Saving the XML files of the extra schedule's containers..." : "Saving container XML files...");
+$xmlNotCopied = [];
 foreach (glob("/boot/config/plugins/dockerMan/templates-user/*") as $xmlFile) {
     // A template names its container in <Name>; the file name does not always match it
     if ($abSettings->schedule === 'extra' && !in_array((string)(@simplexml_load_file($xmlFile)->Name ?? ''), $abSettings->extraContainers, true)) {
         continue;
     }
-    copy($xmlFile, $abDestination . '/' . basename($xmlFile));
+    if (copy($xmlFile, $abDestination . '/' . basename($xmlFile))) {
+        ABIntegrity::wrote($xmlFile);
+    } else {
+        $xmlNotCopied[] = basename($xmlFile);
+    }
+}
+if ($xmlNotCopied) { // one warning: one cause, such as a full disk, usually fails them all
+    ABHelper::backupLog("Could not copy " . count($xmlNotCopied) . " container template(s) into the backup, so it has no copy of them: " . implode(', ', $xmlNotCopied), ABHelper::LOGLEVEL_WARN);
 }
 
 if (ABHelper::abortRequested()) {
@@ -269,11 +281,16 @@ if ($abSettings->backsUpVMMeta()) {
         ABHelper::backupLog("VM meta should be backed up but VM manager is disabled!", ABHelper::LOGLEVEL_WARN);
     } else {
         $output = $resultcode = null;
+        $vmMeta = $abDestination . '/vm_meta.tgz';
         // -C / stores the same relative names restore.php expects, without tar's leading-slash warning
-        exec("tar -czf " . escapeshellarg($abDestination . '/vm_meta.tgz') . " -C / " . escapeshellarg(ltrim(ABSettings::$qemuFolder, '/') . '/') . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
+        exec("tar -czf " . escapeshellarg($vmMeta) . " -C / " . escapeshellarg(ltrim(ABSettings::$qemuFolder, '/') . '/') . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         ABHelper::backupLog(ABHelper::dump("tar return: $resultcode, output", $output), ABHelper::LOGLEVEL_DEBUG);
+        if (is_file($vmMeta)) {
+            ABIntegrity::wrote($vmMeta);
+        }
         if ($resultcode != 0) {
             ABHelper::backupLog("Error while backing up VM XMLs! Tar said: " . implode('; ', $output), ABHelper::LOGLEVEL_ERR);
+            ABIntegrity::$unverified[] = basename($vmMeta); // the run goes on, so a half-written archive must not get a checksum
         } else {
             ABHelper::backupLog("VM meta backed up.");
         }
@@ -349,9 +366,13 @@ if ($abSettings->backsUpExtraFiles()) {
         $output = $resultcode = null;
         exec("tar " . $finalTarOptions . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         ABHelper::backupLog("Tar out: " . implode('; ', $output), ABHelper::LOGLEVEL_DEBUG);
+        if (is_file($destination)) {
+            ABIntegrity::wrote($destination);
+        }
 
         if ($resultcode > 0) {
             ABHelper::backupLog("tar creation failed! Tar said: " . implode('; ', $output), ABHelper::LOGLEVEL_ERR);
+            ABIntegrity::$unverified[] = basename($destination); // the run goes on, so a half-written archive must not get a checksum
         } else {
             ABHelper::backupLog("Backup created without issues");
         }
@@ -363,15 +384,15 @@ end:
 
 if (!$setCreated || !is_dir($abDestination)) {
     ABHelper::$errorOccured = true; // an early exit made no backup set, so nothing below may treat the run as clean
-} elseif (($setFiles = glob(ABHelper::globQuote($abDestination) . '/*')) === false) {
-    ABHelper::backupLog("Cannot list $abDestination, so it cannot be flushed to disk!", ABHelper::LOGLEVEL_ERR);
-    ABHelper::$errorOccured = true;
 } elseif (!ABHelper::$errorOccured) {
     ABSteps::start('Writing checksums');
-    ABIntegrity::writeChecksums($abDestination, $setFiles);
+    if (($foreign = ABIntegrity::foreignWarning()) !== '') {
+        ABHelper::backupLog($foreign, ABHelper::LOGLEVEL_WARN);
+    }
+    ABIntegrity::writeChecksums();
     // Retention deletes older sets, so this one goes to disk first
     ABHelper::backupLog("Flushing the backup to disk...");
-    if (($said = ABHelper::flush(array_merge($setFiles, array_filter([$abDestination . '/' . ABIntegrity::FILE], 'is_file'), [$abDestination]))) !== null && !ABHelper::abortRequested()) { // an abort is handled below
+    if (($said = ABHelper::flush(ABIntegrity::flushList())) !== null && !ABHelper::abortRequested()) { // an abort is handled below
         ABHelper::backupLog("Flushing the backup to disk failed! sync said: $said", ABHelper::LOGLEVEL_ERR);
         ABHelper::$errorOccured = true;
     }

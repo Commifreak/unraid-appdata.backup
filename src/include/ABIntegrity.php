@@ -10,25 +10,82 @@ class ABIntegrity {
     const FILE = 'checksums.sha256';
 
     /**
-     * @var array Archives that get no checksum: their container has verification off, or tar failed and the error was ignored
+     * @var array Archives that get no checksum: their container has verification off, or tar failed (an ignored container error, VM meta, extra files)
      */
     public static array $unverified = [];
 
+    /** @var string|null The set this run writes, once its folder exists */
+    private static ?string $set = null;
+
+    /** @var array Names in the set that this run wrote, or that its scripts added: only these get checksums and are flushed */
+    private static array $written = [];
+
+    /** Called once this run has made its set's folder */
+    public static function start(string $set) {
+        self::$set = $set;
+    }
+
+    /** Records files this run wrote into its set */
+    public static function wrote(string ...$paths) {
+        foreach ($paths as $path) {
+            self::$written[] = basename($path);
+        }
+    }
+
+    /** Runs a user's script given $args. One given the set's path may change the set (e.g. encrypt an archive): what it adds or removes there counts as the set's own */
+    public static function whileScript(array $args, callable $run) {
+        $before = in_array(self::$set, $args, true) ? self::names() : null;
+        $run();
+        $after = $before === null ? null : self::names();
+        if ($before !== null && $after !== null) {
+            self::$written = array_values(array_diff(array_merge(self::$written, array_diff($after, $before)), array_diff($before, $after)));
+        }
+    }
+
+    /** The warning that names the files in the set this run did not write, or '' when there are none */
+    public static function foreignWarning(): string {
+        $names = self::names();
+        if ($names === null) {
+            return "Cannot list " . self::$set . ", so files that another program put there cannot be named";
+        }
+        $foreign = array_values(array_diff($names, self::$written, [self::FILE]));
+        if (!$foreign) {
+            return '';
+        }
+        return "Another program wrote into this backup's folder during the run. Not written by this backup, so left out of its checksums and its flush to disk: "
+            . implode(', ', array_slice($foreign, 0, 5)) . (count($foreign) > 5 ? ' and ' . (count($foreign) - 5) . ' more' : '');
+    }
+
+    /** What to flush: the files this run wrote, FILE and the set's folder. A written file that is gone fails the run, as the set lacks it */
+    public static function flushList(): array {
+        $paths   = array_map(fn($name) => self::$set . "/$name", array_values(array_unique(self::$written)));
+        $missing = array_filter($paths, fn($path) => !file_exists($path));
+        if ($missing) {
+            ABHelper::backupLog("This backup wrote these files into " . self::$set . ", but something removed them during the run: " . implode(', ', array_map('basename', $missing)), ABHelper::LOGLEVEL_ERR);
+            ABHelper::$errorOccured = true;
+        }
+        return array_merge(array_diff($paths, $missing), array_filter([self::$set . '/' . self::FILE], 'is_file'), [self::$set]);
+    }
+
+    /** Every name in the set, dot files too (rsync's temporary files start with a dot), or null when it cannot be listed or there is no set yet */
+    private static function names(): ?array {
+        $names = self::$set === null ? false : @scandir(self::$set);
+        return $names === false ? null : array_values(array_diff($names, ['.', '..']));
+    }
+
     /**
-     * Writes FILE into $set, in sha256sum -c format, for $files except the unverified archives
-     * @param string $set
-     * @param array $files
+     * Writes FILE into the set, in sha256sum -c format, for the files this run wrote except the unverified ones
      * @return void
      */
-    public static function writeChecksums($set, array $files) {
+    public static function writeChecksums() {
         $timer = time();
         $lines = [];
-        foreach ($files as $file) {
+        foreach (array_unique(self::$written) as $name) {
             if (ABHelper::abortRequested()) {
                 return;
             }
-            $name = basename($file);
-            // sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid
+            $file = self::$set . "/$name";
+            // sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid. flushList() reports a file that is gone.
             if (!is_file($file) || $name === self::FILE || in_array($name, self::$unverified) || strpbrk($name, "\\\n") !== false) {
                 continue;
             }
@@ -41,7 +98,7 @@ class ABIntegrity {
             $lines[] = "$hash  $name";
         }
         $content = implode("\n", $lines) . "\n";
-        if (file_put_contents($set . '/' . self::FILE, $content) !== strlen($content)) {
+        if (file_put_contents(self::$set . '/' . self::FILE, $content) !== strlen($content)) {
             ABHelper::backupLog("Writing " . self::FILE . " failed!", ABHelper::LOGLEVEL_ERR);
             ABHelper::$errorOccured = true;
             return;
@@ -102,7 +159,7 @@ class ABIntegrity {
 
         $unlisted = array_diff(array_map('basename', array_filter(glob(ABHelper::globQuote($real) . '/*') ?: [], 'is_file')), $listed, [self::FILE, 'backup.log', 'backup.debug.log', ABSettings::$settingsFile]);
         if ($unlisted) {
-            ABHelper::backupLog("No checksum for: " . implode(', ', $unlisted) . " (verification off for their container, an ignored tar failure, or a changed list)");
+            ABHelper::backupLog("No checksum for: " . implode(', ', $unlisted) . " (verification off for their container, a failed tar, a file another program put there, or a changed list)");
         }
         $took = ABHelper::took(time() - $timer);
         if ($failed) {
