@@ -633,9 +633,7 @@ class ABHelper {
         $output = $resultcode = null;
         exec(ABSnapshot::command("tar " . $finalTarOptions, $volumes) . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         self::backupLog("Tar out: " . implode('; ', $output), self::LOGLEVEL_DEBUG);
-        if (is_file($destination)) {
-            ABIntegrity::wrote($destination);
-        }
+        ABIntegrity::wrote($destination);
 
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;

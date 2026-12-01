@@ -140,7 +140,7 @@ if ($abSettings->flashOnly()) {
         ABHelper::$errorOccured = true;
         goto end;
     }
-    ABIntegrity::wrote(ABSettings::FLASH_ONLY_MARKER);
+    ABIntegrity::wrote($abDestination . '/' . ABSettings::FLASH_ONLY_MARKER);
 }
 
 if (ABHelper::abortRequested()) {
@@ -287,9 +287,7 @@ if ($abSettings->backsUpVMMeta()) {
         // -C / stores the same relative names restore.php expects, without tar's leading-slash warning
         exec("tar -czf " . escapeshellarg($vmMeta) . " -C / " . escapeshellarg(ltrim(ABSettings::$qemuFolder, '/') . '/') . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         ABHelper::backupLog(ABHelper::dump("tar return: $resultcode, output", $output), ABHelper::LOGLEVEL_DEBUG);
-        if (is_file($vmMeta)) {
-            ABIntegrity::wrote($vmMeta);
-        }
+        ABIntegrity::wrote($vmMeta);
         if ($resultcode != 0) {
             ABHelper::backupLog("Error while backing up VM XMLs! Tar said: " . implode('; ', $output), ABHelper::LOGLEVEL_ERR);
             ABIntegrity::$unverified[] = basename($vmMeta); // the run goes on, so a half-written archive must not get a checksum
@@ -368,9 +366,7 @@ if ($abSettings->backsUpExtraFiles()) {
         $output = $resultcode = null;
         exec("tar " . $finalTarOptions . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         ABHelper::backupLog("Tar out: " . implode('; ', $output), ABHelper::LOGLEVEL_DEBUG);
-        if (is_file($destination)) {
-            ABIntegrity::wrote($destination);
-        }
+        ABIntegrity::wrote($destination);
 
         if ($resultcode > 0) {
             ABHelper::backupLog("tar creation failed! Tar said: " . implode('; ', $output), ABHelper::LOGLEVEL_ERR);

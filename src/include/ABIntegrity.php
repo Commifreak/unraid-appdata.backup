@@ -10,7 +10,7 @@ class ABIntegrity {
     const FILE = 'checksums.sha256';
 
     /**
-     * @var array Archives that get no checksum: their container has verification off, or tar failed (an ignored container error, VM meta, extra files); and a script's copy of one
+     * @var array Archives that get no checksum: their container has verification off, or tar failed (an ignored container error, VM meta, extra files); and a script's copy of one named after it
      */
     public static array $unverified = [];
 
@@ -20,7 +20,7 @@ class ABIntegrity {
     /** @var array Names this run wrote into the set: only these and $fromScripts get checksums and are flushed */
     private static array $written = [];
 
-    /** @var array Names a user's script added to the set: the set's own too, but one that is gone by the flush is no error */
+    /** @var array Names that appeared in the set while a user's script ran: the set's own too, but one that is gone by the flush is no error */
     private static array $fromScripts = [];
 
     /** Called once this run has made its set's folder */
@@ -28,14 +28,14 @@ class ABIntegrity {
         self::$set = $set;
     }
 
-    /** Records files this run wrote into its set */
+    /** Records the files this run wrote into its set; a path with no file (a tar that failed before making its archive) is skipped */
     public static function wrote(string ...$paths) {
-        foreach ($paths as $path) {
+        foreach (array_filter($paths, 'is_file') as $path) {
             self::$written[] = basename($path);
         }
     }
 
-    /** Runs a user's script, which may change the set (e.g. encrypt an archive): what it adds there is the set's own, what it removes is no longer */
+    /** Runs a user's script, which may change the set (e.g. encrypt an archive): what appears there meanwhile is the set's own, what goes is no longer */
     public static function whileScript(callable $run) {
         $before = self::names();
         $run();
@@ -45,13 +45,13 @@ class ABIntegrity {
         }
         $added   = array_diff($after, $before);
         $removed = array_diff($before, $after);
-        if (array_intersect($removed, self::$unverified)) {
-            array_push(self::$unverified, ...$added); // e.g. an encrypted copy of an archive that gets no checksum
+        foreach (array_intersect($removed, self::$unverified) as $gone) {
+            array_push(self::$unverified, ...array_filter($added, fn($name) => str_starts_with($name, $gone))); // e.g. bravo.tar.enc for bravo.tar
         }
         self::$written     = array_values(array_diff(self::$written, $removed));
         self::$fromScripts = array_values(array_diff(array_merge(self::$fromScripts, $added), $removed));
         if ($removed) {
-            ABHelper::backupLog("Removed from the set while a script ran: " . implode(', ', $removed), ABHelper::LOGLEVEL_DEBUG);
+            ABHelper::backupLog("Removed from the set while a script ran: " . implode(', ', $removed));
         }
     }
 
@@ -92,7 +92,7 @@ class ABIntegrity {
     }
 
     /**
-     * Writes FILE into the set, in sha256sum -c format, for the set's own files except the unverified ones
+     * Writes FILE into the set, in sha256sum -c format, for the set's own plain files except the unverified ones
      * @return void
      */
     public static function writeChecksums() {
@@ -103,8 +103,8 @@ class ABIntegrity {
                 return;
             }
             $file = self::$set . "/$name";
-            // sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid. flushList() decides about a file that is gone.
-            if (!is_file($file) || $name === self::FILE || in_array($name, self::$unverified) || strpbrk($name, "\\\n") !== false) {
+            // verifySet() refuses links; sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid.
+            if (!is_file($file) || is_link($file) || $name === self::FILE || in_array($name, self::$unverified) || strpbrk($name, "\\\n") !== false) {
                 continue;
             }
             $hash = hash_file('sha256', $file);
@@ -175,7 +175,7 @@ class ABIntegrity {
             }
         }
 
-        $unlisted = array_diff(array_map('basename', array_filter(glob(ABHelper::globQuote($real) . '/*') ?: [], 'is_file')), $listed, [self::FILE, 'backup.log', 'backup.debug.log', ABSettings::$settingsFile]);
+        $unlisted = array_diff(array_map('basename', array_filter(glob(ABHelper::globQuote($real) . '/*') ?: [], fn($file) => is_file($file) && !is_link($file))), $listed, [self::FILE, 'backup.log', 'backup.debug.log', ABSettings::$settingsFile]);
         if ($unlisted) {
             ABHelper::backupLog("No checksum for: " . implode(', ', $unlisted) . " (verification off for their container, a failed tar, a file another program put there, or a changed list)");
         }
