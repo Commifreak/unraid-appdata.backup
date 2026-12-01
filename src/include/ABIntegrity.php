@@ -10,7 +10,7 @@ class ABIntegrity {
     const FILE = 'checksums.sha256';
 
     /**
-     * @var array Archives that get no checksum: their container has verification off, or tar failed (an ignored container error, VM meta, extra files)
+     * @var array Archives that get no checksum: their container has verification off, or tar failed (an ignored container error, VM meta, extra files); and a script's copy of one
      */
     public static array $unverified = [];
 
@@ -20,7 +20,7 @@ class ABIntegrity {
     /** @var array Names this run wrote into the set: only these and $fromScripts get checksums and are flushed */
     private static array $written = [];
 
-    /** @var array Names a user's script added to the set: the set's own too, but one that is gone by the flush was the script's to remove */
+    /** @var array Names a user's script added to the set: the set's own too, but one that is gone by the flush is no error */
     private static array $fromScripts = [];
 
     /** Called once this run has made its set's folder */
@@ -66,7 +66,7 @@ class ABIntegrity {
             return '';
         }
         return "Another program wrote into this backup's folder during the run. Not written by this backup, so left out of its checksums and its flush to disk: "
-            . implode(', ', array_slice($foreign, 0, 5)) . (count($foreign) > 5 ? ' and ' . (count($foreign) - 5) . ' more' : '');
+            . ABHelper::firstOf($foreign, 5);
     }
 
     /** What to flush: the set's own files that are still there, FILE and the set's folder. One this run wrote that is gone fails the run, as the set lacks it */
@@ -103,7 +103,7 @@ class ABIntegrity {
                 return;
             }
             $file = self::$set . "/$name";
-            // sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid. flushList() reports a file that is gone.
+            // sha256sum escapes names with a backslash or newline, so those are left out to keep the file valid. flushList() decides about a file that is gone.
             if (!is_file($file) || $name === self::FILE || in_array($name, self::$unverified) || strpbrk($name, "\\\n") !== false) {
                 continue;
             }

@@ -562,7 +562,7 @@ class ABHelper {
                 $count += count($note['items']);
             }
             $names = array_keys($containers);
-            $shown = implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? ' and ' . (count($names) - 3) . ' more' : '');
+            $shown = self::firstOf($names, 3);
             sleep(1); // Unraid's notify drops a second notification of the same event within the same second
             self::backupLog("$lead ($count): " . implode('; ', $list), self::LOGLEVEL_WARN, true, false, "$count " . ($count === 1 ? $one : $many) . " ($shown) - see the backup log");
         }
@@ -964,6 +964,11 @@ class ABHelper {
             }
         }
         return false;
+    }
+
+    /** The first $max of $names, then "and N more" for the rest */
+    public static function firstOf(array $names, int $max): string {
+        return implode(', ', array_slice($names, 0, $max)) . (count($names) > $max ? ' and ' . (count($names) - $max) . ' more' : '');
     }
 
     /** $seconds as "3 s", "4 min 12 s" or "1 h 2 min" */
