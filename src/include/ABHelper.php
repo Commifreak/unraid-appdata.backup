@@ -24,6 +24,12 @@ class ABHelper {
     /** The levels that end the script; @ cannot silence them */
     const FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
 
+    /** How often updateContainer() runs update_container when it leaves the container untouched (e.g. the registry refused the pull) */
+    const UPDATE_ATTEMPTS = 3;
+
+    /** Seconds between those attempts */
+    const UPDATE_RETRY_DELAY = 10;
+
     /**
      * @var array Store some temporary data about containers, which should skipped during start routine
      */
@@ -1060,27 +1066,54 @@ class ABHelper {
     public static function updateContainer($name) {
         global $abSettings, $dockerClient;
         self::backupLog("Installing planned update for $name...");
-        $imageBefore = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        $output      = $resultcode = null;
-        exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
-        self::backupLog(self::dump("update_container return: $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+        $before      = $dockerClient->getContainerDetails($name);
+        $imageBefore = $before['Image'] ?? null;
+        $idBefore    = $before['Id'] ?? null;
 
-        // update_container removes and recreates the container, so a missing one means the recreate failed.
-        $dockerClient->flushCaches();
-        if (!$dockerClient->doesContainerExist($name)) {
-            self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
-            return;
+        for ($attempt = 1; ; $attempt++) {
+            $output = $resultcode = null;
+            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
+            self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+
+            // update_container removes and recreates the container, so a missing one means the recreate failed.
+            $dockerClient->flushCaches();
+            if (!$dockerClient->doesContainerExist($name)) {
+                self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+                return;
+            }
+
+            // update_container exits 0 even when the update did not happen (unraid/webgui#2816). When the pull fails,
+            // it skips the container (`if (!pullImage_nchan(...)) continue;`, checked on Unraid 7.4.1), leaving the
+            // same container on the same image. Registries refuse pulls now and then (e.g. ghcr.io's "toomanyrequests"),
+            // and the next try usually works, so only that case is retried. A container recreated from the same image
+            // has a new ID and is not retried.
+            $after      = $dockerClient->getContainerDetails($name);
+            $imageAfter = $after['Image'] ?? null;
+            $idAfter    = $after['Id'] ?? null;
+            self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);
+            $skipped = $resultcode == 0 && $imageBefore !== null && $imageBefore === $imageAfter && $idBefore !== null && $idBefore === $idAfter;
+            if (!$skipped || $attempt >= self::UPDATE_ATTEMPTS) {
+                break;
+            }
+            if (self::abortRequested()) {
+                self::backupLog("Not trying the update of '$name' again: abort requested.");
+                return;
+            }
+            // Info, not warning: a warning notifies, even when the next attempt works.
+            self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
+            sleep(self::UPDATE_RETRY_DELAY);
         }
 
-        // update_container exits 0 even when the pull fails and recreates the container from the old image (unraid/webgui#2816)
-        $imageAfter = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable'), self::LOGLEVEL_DEBUG);
         if ($resultcode != 0) {
             self::backupLog("Updating '$name' failed: update_container returned $resultcode!", self::LOGLEVEL_ERR);
             return;
         }
         if ($imageBefore === null || $imageAfter === null) {
             self::backupLog("Cannot tell whether the update of '$name' worked: its image cannot be read!", self::LOGLEVEL_WARN);
+            return;
+        }
+        if ($skipped) {
+            self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times, so it still runs the old image. Usually the image could not be pulled (registry unreachable or refusing requests).", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled (or the container has no template).");
             return;
         }
         if ($imageBefore === $imageAfter) {
