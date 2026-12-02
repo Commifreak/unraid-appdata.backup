@@ -1064,7 +1064,7 @@ class ABHelper {
     }
 
     public static function updateContainer($name) {
-        global $abSettings, $dockerClient;
+        global $dockerClient;
         self::backupLog("Installing planned update for $name...");
         $before      = $dockerClient->getContainerDetails($name);
         $imageBefore = $before['Image'] ?? null;
@@ -1102,7 +1102,12 @@ class ABHelper {
                 return;
             }
         }
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter);
+    }
 
+    /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
+    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter) {
+        global $abSettings;
         if ($untouched) {
             self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
             return;
