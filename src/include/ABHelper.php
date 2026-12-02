@@ -1092,9 +1092,11 @@ class ABHelper {
             if (!$untouched || $attempt >= self::UPDATE_ATTEMPTS) {
                 break;
             }
-            // Info: a warning can notify, even when the next attempt works.
-            self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
-            sleep(self::UPDATE_RETRY_DELAY);
+            if (!self::abortRequested()) {
+                // Info: a warning can notify, even when the next attempt works.
+                self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
+                sleep(self::UPDATE_RETRY_DELAY);
+            }
             if (self::abortRequested()) {
                 self::backupLog("Not trying the update of '$name' again: abort requested. It still runs the old image.");
                 return;
