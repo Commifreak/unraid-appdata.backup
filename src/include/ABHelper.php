@@ -24,6 +24,12 @@ class ABHelper {
     /** The levels that end the script; @ cannot silence them */
     const FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
 
+    /** How often updateContainer() runs update_container when it leaves the container untouched (e.g. the registry refused the pull) */
+    const UPDATE_ATTEMPTS = 3;
+
+    /** Seconds between those attempts */
+    const UPDATE_RETRY_DELAY = 10;
+
     /**
      * @var array Store some temporary data about containers, which should skipped during start routine
      */
@@ -1058,23 +1064,54 @@ class ABHelper {
     }
 
     public static function updateContainer($name) {
-        global $abSettings, $dockerClient;
+        global $dockerClient;
         self::backupLog("Installing planned update for $name...");
-        $imageBefore = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        $output      = $resultcode = null;
-        exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
-        self::backupLog(self::dump("update_container return: $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+        $before      = $dockerClient->getContainerDetails($name);
+        $imageBefore = $before['Image'] ?? null;
+        $idBefore    = $before['Id'] ?? null;
 
-        // update_container removes and recreates the container, so a missing one means the recreate failed.
-        $dockerClient->flushCaches();
-        if (!$dockerClient->doesContainerExist($name)) {
-            self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+        for ($attempt = 1; ; $attempt++) {
+            $output = $resultcode = null;
+            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
+            self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+
+            // update_container removes and recreates the container, so a missing one means the recreate failed.
+            $dockerClient->flushCaches();
+            if (!$dockerClient->doesContainerExist($name)) {
+                self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+                return;
+            }
+
+            // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
+            // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
+            $after      = $dockerClient->getContainerDetails($name);
+            $imageAfter = $after['Image'] ?? null;
+            $idAfter    = $after['Id'] ?? null;
+            self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);
+            $untouched = in_array($resultcode, [0, 1], true) && $imageBefore !== null && $imageBefore === $imageAfter && $idBefore !== null && $idBefore === $idAfter;
+            if (!$untouched || $attempt >= self::UPDATE_ATTEMPTS) {
+                break;
+            }
+            if (!self::abortRequested()) {
+                // Info: a warning can notify, even when the next attempt works.
+                self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
+                sleep(self::UPDATE_RETRY_DELAY);
+            }
+            if (self::abortRequested()) {
+                self::backupLog("Not trying the update of '$name' again: abort requested. It still runs the old image.");
+                return;
+            }
+        }
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter);
+    }
+
+    /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
+    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter) {
+        global $abSettings;
+        if ($untouched) {
+            self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
             return;
         }
-
-        // update_container exits 0 even when the pull fails and recreates the container from the old image (unraid/webgui#2816)
-        $imageAfter = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable'), self::LOGLEVEL_DEBUG);
         if ($resultcode != 0) {
             self::backupLog("Updating '$name' failed: update_container returned $resultcode!", self::LOGLEVEL_ERR);
             return;
@@ -1084,7 +1121,7 @@ class ABHelper {
             return;
         }
         if ($imageBefore === $imageAfter) {
-            self::backupLog("Updating '$name' failed: it still runs the old image! Is the registry reachable?", self::LOGLEVEL_ERR);
+            self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
             return;
         }
         self::backupLog("'$name' updated.");
@@ -1251,6 +1288,10 @@ class ABHelper {
                         }
 
                         self::updateAfterBackup($container['Name'], $backedUp);
+
+                        if (self::abortRequested()) {
+                            return false;
+                        }
                     }
                     self::setCurrentContainerName($_container, true);
                 }
