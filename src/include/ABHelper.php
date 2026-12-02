@@ -1281,6 +1281,10 @@ class ABHelper {
                         }
 
                         self::updateAfterBackup($container['Name'], $backedUp);
+
+                        if (self::abortRequested()) {
+                            return false;
+                        }
                     }
                     self::setCurrentContainerName($_container, true);
                 }
