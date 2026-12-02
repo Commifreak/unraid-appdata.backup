@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.02b2">
-        <!ENTITY sha256    "95ba0f3213ec6849aa3597c5962e184470e7fac1b836768900d369487972dcf6">
+        <!ENTITY version   "2026.12.03b1">
+        <!ENTITY sha256    "e96714501c2c3c1a9f1a8d670b247f5d3d26d1d6e2822901ad731a8862cecb1f">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,9 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.03b1
+- 🩹 Fix a post-backup update failing when the registry refuses the pull: it is retried up to 3 times. Thanks to sephirothx
+- 🩹 Fix an Abort during a post-backup update with "Stop all" going on to back up further containers
 ###2026.12.02b2
 - 🩹 Fix verify failing with "Cannot stat" for a volume outside /mnt and /boot (an external one with "Save external volumes?" on, or a source folder elsewhere), which failed the run and skipped retention
 ###2026.12.02b1
