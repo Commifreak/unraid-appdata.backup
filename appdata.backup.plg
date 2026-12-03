@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.11.18">
-        <!ENTITY sha256    "bd70cf030e6474db13d1cbfdd19ef8f3315f857b1f78d148671d1904702ba215">
+        <!ENTITY version   "2026.12.04">
+        <!ENTITY sha256    "b9a95e462799fc1fec1be7d90544067804edb0a9ea2c3f908a42778380029081">
         <!ENTITY launch    "Settings/AB.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,22 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+
+###2026.12.04
+- ➕ Retention can keep one backup a day, week, month and year (GFS) (chodeus)
+- ➕ Skip new containers?: containers added later start out skipped (chodeus)
+- ➕ A warning when an archive goes missing while a user's script runs (chodeus)
+- 🩹 Fix post-backup updates failing on a refused registry pull: retried up to 3 times (thanks to sephirothx)
+- 🩹 Fix an Abort during a post-backup update with "Stop all" backing up more containers (chodeus)
+- 🩹 Fix verify failing with "Cannot stat" for volumes outside /mnt and /boot (chodeus)
+- 🩹 Fix a failed verify blaming a running container when the archive itself is damaged (chodeus)
+- 🩹 Fix another program's short-lived file in the backup folder failing a good run (chodeus)
+- 🩹 Fix a cleared or invalid schedule time running the backup at the wrong time or never (chodeus)
+- 🩹 Fix a Save losing the settings of a container the page could not draw (chodeus)
+- 🩹 Fix a failed template copy or a removed snapshot going unmentioned (chodeus)
+- 🔧 By age with no days set now keeps every set; set 1 day to keep only the newest (chodeus)
+- 🔧 A retention value that cannot be read keeps every set and is named on the Settings tab (chodeus)
+- 🔧 Leaving GFS for By age, or downgrading, applies the saved days: empty them first (chodeus)
 
 ###2026.11.18
 - ➕ Optional snapshot mode for ZFS and btrfs: containers restart while the backup continues (chodeus)
