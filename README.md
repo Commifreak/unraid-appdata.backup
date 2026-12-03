@@ -1,23 +1,22 @@
 # Appdata Backup
 
-# ⚠️ FEATURE FREEZE!
-Please read: https://forums.unraid.net/topic/137710-plugin-appdatabackup/page/77/#findComment-1564584
+A backup plugin for your Docker containers' appdata and templates, and some more. For Unraid 6.12 and later; support is in the [forum thread](https://forums.unraid.net/topic/137710-plugin-appdatabackup/).
 
-### for Unraid 6.12+
-Support: https://forums.unraid.net/topic/137710-plugin-appdatabackup/
-
-### Stats
-
-Overall downloads ever:  
 ![GitHub all releases](https://img.shields.io/github/downloads/Commifreak/unraid-appdata.backup/total)
 
-Stable:  
-![GitHub release (latest by date)](https://img.shields.io/github/v/release/Commifreak/unraid-appdata.backup)
-![GitHub release (latest by date)](https://img.shields.io/github/downloads/Commifreak/unraid-appdata.backup/latest/total)
+| | Release | Downloads |
+|---|---|---|
+| Stable | ![GitHub release (latest by date)](https://img.shields.io/github/v/release/Commifreak/unraid-appdata.backup) | ![GitHub release (latest by date)](https://img.shields.io/github/downloads/Commifreak/unraid-appdata.backup/latest/total) |
+| Beta (if newer than stable) | ![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/Commifreak/unraid-appdata.backup?include_prereleases) | ![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/downloads-pre/Commifreak/unraid-appdata.backup/latest/total) |
 
-Beta (active, if newer than stable):  
-![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/Commifreak/unraid-appdata.backup?include_prereleases)
-![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/downloads-pre/Commifreak/unraid-appdata.backup/latest/total)
-
-
-
+- Backs up each container's appdata into its own archive, plus the container templates; volumes outside your appdata folders too, if you want
+- Optional compression (gzip, or zstd on as many cores as you choose) and a verify of each archive
+- Stops containers for their backup and starts them again: all at once or one after the other, in the plugin's order or the Docker tab's, with their autostart delays
+- With "Use snapshots" (ZFS or btrfs), containers start again as soon as their snapshot is taken
+- Updates containers after their backup, when an update is available
+- Also backs up the flash drive (with an optional second copy), VM meta and any extra files or folders; or only the flash drive
+- Runs on a schedule, an optional extra one, or by hand; deletes backups older than x days while keeping a minimum number
+- Exclusions per container and for all; per-container settings to skip, keep running, ignore errors or group containers
+- Your own scripts at each stage of a run, and notifications
+- A Status tab with the live log, Abort, the last and next run and the free space at the destination
+- A Restore tab puts appdata (in place or elsewhere), templates, extra files, VM meta and the plugin's config back
