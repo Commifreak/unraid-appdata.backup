@@ -149,9 +149,19 @@
     opacity: 0.45;
 }
 
-.ab-flash-why {
+.ab-flash-why,
+.ab-lock-why {
     display: block;
     font-style: italic;
+}
+
+/* Skip new containers? while Docker is stopped (settings.php); with Flash only, abFlashOnly's note already says why */
+#defaultSkip[inert] {
+    opacity: 0.45;
+}
+
+.ab-flash-locked .ab-lock-why {
+    display: none;
 }
 
 blockquote.inline_help.ab-box,
@@ -315,6 +325,12 @@ blockquote.inline_help.ab-box {
     margin: 0.4rem 0;
     padding-left: 0.6rem;
     border-left: 3px solid #e68a00;
+}
+
+/* :focus too: Unraid's input:focus[type=text] (0,2,1) sets outline: 0 */
+.ab-cron:invalid,
+.ab-cron:invalid:focus {
+    outline: 2px solid #d9312b;
 }
 
 .ab-step {

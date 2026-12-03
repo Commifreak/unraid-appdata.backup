@@ -6,6 +6,7 @@ require_once __DIR__ . '/ABSettings.php';
 require_once __DIR__ . '/ABSnapshot.php';
 require_once __DIR__ . '/ABIntegrity.php';
 require_once __DIR__ . '/ABSteps.php';
+require_once __DIR__ . '/ABVerify.php';
 
 /**
  * This is a helper class for some useful things
@@ -22,6 +23,12 @@ class ABHelper {
 
     /** The levels that end the script; @ cannot silence them */
     const FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
+
+    /** How often updateContainer() runs update_container when it leaves the container untouched (e.g. the registry refused the pull) */
+    const UPDATE_ATTEMPTS = 3;
+
+    /** Seconds between those attempts */
+    const UPDATE_RETRY_DELAY = 10;
 
     /**
      * @var array Store some temporary data about containers, which should skipped during start routine
@@ -95,6 +102,12 @@ class ABHelper {
         return false;
     }
 
+    /** Whether the Docker service runs, checked as Unraid's Docker page does */
+    public static function isDockerRunning() {
+        $pid = trim((string)@file_get_contents('/var/run/dockerd.pid'));
+        return ctype_digit($pid) && is_dir("/proc/$pid");
+    }
+
     /**
      * Takes care of every hook script execution
      * @param $script string
@@ -121,7 +134,9 @@ class ABHelper {
 
             $output = $resultcode = null;
             self::backupLog("Executing script $cmd...");
-            exec($cmd, $output, $resultcode);
+            ABIntegrity::whileScript(function () use ($cmd, &$output, &$resultcode) {
+                exec($cmd, $output, $resultcode);
+            });
             self::backupLog(self::dump($script . " CODE: " . $resultcode . ", output", $output), self::LOGLEVEL_DEBUG);
             self::backupLog("Script executed!");
 
@@ -553,7 +568,7 @@ class ABHelper {
                 $count += count($note['items']);
             }
             $names = array_keys($containers);
-            $shown = implode(', ', array_slice($names, 0, 3)) . (count($names) > 3 ? ' and ' . (count($names) - 3) . ' more' : '');
+            $shown = self::firstOf($names, 3);
             sleep(1); // Unraid's notify drops a second notification of the same event within the same second
             self::backupLog("$lead ($count): " . implode('; ', $list), self::LOGLEVEL_WARN, true, false, "$count " . ($count === 1 ? $one : $many) . " ($shown) - see the backup log");
         }
@@ -587,7 +602,8 @@ class ABHelper {
 
         $destination = $destination . "/" . $container['Name'] . '.tar';
 
-        $tarVerifyOptions = array_merge($tarExcludes, ['--diff']);      // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
+        // -P: tar -c stored absolute names; without it --diff reads them from the cwd, /usr/local/emhttp on Unraid (local_prepend.php)
+        $tarVerifyOptions = array_merge($tarExcludes, ['--diff', '-P']); // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
         $tarOptions       = array_merge($tarExcludes, ['-c', '-P']);    // Add excludes to the beginning - https://unix.stackexchange.com/a/33334
 
         if ($abSettings->ignoreExclusionCase == 'yes') {
@@ -624,6 +640,7 @@ class ABHelper {
         $output = $resultcode = null;
         exec(ABSnapshot::command("tar " . $finalTarOptions, $volumes) . " 2>&1 " . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         self::backupLog("Tar out: " . implode('; ', $output), self::LOGLEVEL_DEBUG);
+        ABIntegrity::wrote($destination);
 
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
@@ -635,9 +652,7 @@ class ABHelper {
         if ($resultcode > 0) {
             self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
 
-            /**
-             * Special debug: The creation was ok but verification failed: Something is accessing docker files! List docker info for this container
-             */
+            // Debug log: what still holds files open in the volumes
             foreach ($volumes as $volume) {
                 $output = null;
                 exec("lsof -nl +D " . escapeshellarg($volume), $output);
@@ -674,9 +689,9 @@ class ABHelper {
             }
             if ($resultcode > 0) {
                 self::backupLog("tar verification failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
-                /**
-                 * Special debug: The creation was ok but verification failed: Something is accessing docker files! List docker info for this container
-                 */
+                ABVerify::explain($output, $containerSettings['dontStop'] != 'yes');
+
+                // Debug log: what still holds files open in the volumes, and the container's state now
                 foreach ($volumes as $volume) {
                     $output = null;
                     exec("lsof -nl +D " . escapeshellarg($volume), $output);
@@ -786,6 +801,7 @@ class ABHelper {
             return false;
         }
 
+        ABIntegrity::wrote($target);
         self::backupLog("Flash backup created!");
         if (!empty($abSettings->flashBackupCopy)) {
             self::backupLog("Copying the flash backup to '{$abSettings->flashBackupCopy}' as well...");
@@ -955,6 +971,11 @@ class ABHelper {
         return false;
     }
 
+    /** The first $max of $names, then "and N more" for the rest */
+    public static function firstOf(array $names, int $max): string {
+        return implode(', ', array_slice($names, 0, $max)) . (count($names) > $max ? ' and ' . (count($names) - $max) . ' more' : '');
+    }
+
     /** $seconds as "3 s", "4 min 12 s" or "1 h 2 min" */
     public static function took($seconds) {
         if ($seconds < 60) {
@@ -999,6 +1020,13 @@ class ABHelper {
         return addcslashes($path, '\\*?[');
     }
 
+    /** Flushes these files and folders to disk, one by one (sync -f does not reach the disks through /mnt/user), as a command Abort can kill. null, or what sync said (its exit code if nothing) when it failed */
+    public static function flush(array $paths): ?string {
+        $output = $resultcode = null;
+        exec('sync ' . implode(' ', array_map('escapeshellarg', $paths)) . ' 2>&1 ' . ABSettings::$externalCmdPidCapture, $output, $resultcode);
+        return $resultcode === 0 ? null : (implode('; ', $output) ?: "exit $resultcode");
+    }
+
     public static function errorHandler(int $errno, string $errstr, string $errfile, int $errline, array $errcontext = []): bool {
         // @ leaves only fatal levels in error_reporting(). Unraid's php.ini leaves out E_WARNING, so never test $errno against it.
         if ((error_reporting() & ~self::FATAL_ERRORS) === 0) {
@@ -1036,23 +1064,54 @@ class ABHelper {
     }
 
     public static function updateContainer($name) {
-        global $abSettings, $dockerClient;
+        global $dockerClient;
         self::backupLog("Installing planned update for $name...");
-        $imageBefore = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        $output      = $resultcode = null;
-        exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
-        self::backupLog(self::dump("update_container return: $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+        $before      = $dockerClient->getContainerDetails($name);
+        $imageBefore = $before['Image'] ?? null;
+        $idBefore    = $before['Id'] ?? null;
 
-        // update_container removes and recreates the container, so a missing one means the recreate failed.
-        $dockerClient->flushCaches();
-        if (!$dockerClient->doesContainerExist($name)) {
-            self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+        for ($attempt = 1; ; $attempt++) {
+            $output = $resultcode = null;
+            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
+            self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
+
+            // update_container removes and recreates the container, so a missing one means the recreate failed.
+            $dockerClient->flushCaches();
+            if (!$dockerClient->doesContainerExist($name)) {
+                self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+                return;
+            }
+
+            // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
+            // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
+            $after      = $dockerClient->getContainerDetails($name);
+            $imageAfter = $after['Image'] ?? null;
+            $idAfter    = $after['Id'] ?? null;
+            self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);
+            $untouched = in_array($resultcode, [0, 1], true) && $imageBefore !== null && $imageBefore === $imageAfter && $idBefore !== null && $idBefore === $idAfter;
+            if (!$untouched || $attempt >= self::UPDATE_ATTEMPTS) {
+                break;
+            }
+            if (!self::abortRequested()) {
+                // Info: a warning can notify, even when the next attempt works.
+                self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
+                sleep(self::UPDATE_RETRY_DELAY);
+            }
+            if (self::abortRequested()) {
+                self::backupLog("Not trying the update of '$name' again: abort requested. It still runs the old image.");
+                return;
+            }
+        }
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter);
+    }
+
+    /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
+    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter) {
+        global $abSettings;
+        if ($untouched) {
+            self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
             return;
         }
-
-        // update_container exits 0 even when the pull fails and recreates the container from the old image (unraid/webgui#2816)
-        $imageAfter = $dockerClient->getContainerDetails($name)['Image'] ?? null;
-        self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable'), self::LOGLEVEL_DEBUG);
         if ($resultcode != 0) {
             self::backupLog("Updating '$name' failed: update_container returned $resultcode!", self::LOGLEVEL_ERR);
             return;
@@ -1062,7 +1121,7 @@ class ABHelper {
             return;
         }
         if ($imageBefore === $imageAfter) {
-            self::backupLog("Updating '$name' failed: it still runs the old image! Is the registry reachable?", self::LOGLEVEL_ERR);
+            self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
             return;
         }
         self::backupLog("'$name' updated.");
@@ -1229,6 +1288,10 @@ class ABHelper {
                         }
 
                         self::updateAfterBackup($container['Name'], $backedUp);
+
+                        if (self::abortRequested()) {
+                            return false;
+                        }
                     }
                     self::setCurrentContainerName($_container, true);
                 }
