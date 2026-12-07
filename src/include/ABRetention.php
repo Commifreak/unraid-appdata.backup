@@ -116,7 +116,7 @@ class ABRetention {
         $days = self::count($settings->deleteBackupsOlderThan);
         $min  = self::count($settings->keepMinBackups);
         if (!$days) {
-            return "keep only the newest $min good " . ($min === 1 ? 'set' : 'sets');
+            return "no age limit, keep the newest $min good " . ($min === 1 ? 'set' : 'sets');
         }
         return "older than $days " . ($days === 1 ? 'day' : 'days') . ' deleted, keep at least ' . ($min ?: 'none');
     }
