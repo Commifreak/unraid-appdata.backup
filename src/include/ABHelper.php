@@ -1069,7 +1069,6 @@ class ABHelper {
         $before      = $dockerClient->getContainerDetails($name);
         $imageBefore = $before['Image'] ?? null;
         $idBefore    = $before['Id'] ?? null;
-        $imageName   = $before['Config']['Image'] ?? null;
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
@@ -1103,7 +1102,8 @@ class ABHelper {
                 return;
             }
         }
-        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, $imageName);
+        // update_container records the status under its template's image name, which the recreated container carries
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, $after['Config']['Image'] ?? null);
     }
 
     /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
