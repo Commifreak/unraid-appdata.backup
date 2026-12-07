@@ -1134,8 +1134,7 @@ class ABHelper {
 
     /** Same image after the update: update_container marks the image up to date only when its pull reports a digest, which a pull failing before it begins never does (webgui#2816) */
     private static function reportSameImage($name, $imageName) {
-        $imageName = is_string($imageName) ? $imageName : null;
-        $upToDate  = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
+        $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
         self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true), self::LOGLEVEL_DEBUG);
         if ($upToDate === true) {
             self::backupLog("'$name' had no newer image: the registry's image for its tag is the one it already runs, so it was recreated from the same image.");
