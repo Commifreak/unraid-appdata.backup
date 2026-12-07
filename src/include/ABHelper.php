@@ -1112,7 +1112,7 @@ class ABHelper {
         $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
         $key      = $imageName !== null ? \DockerUtil::ensureImageTag($imageName) : null;
         $after    = self::updateStatuses();
-        // an entry missing from either read is unknown: Unraid may have been rewriting the file
+        // a true counts only with its entry in both reads: a read while Unraid rewrites the file comes back empty
         $changed  = $key !== null && isset($statusesBefore[$key], $after[$key]) && $after[$key] !== $statusesBefore[$key];
         self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", changed during it: " . ($changed ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
         // an unchanged true is not this pull's: another container's pull of the same image may have written it
@@ -1158,7 +1158,7 @@ class ABHelper {
             return;
         }
         if ($upToDate === false) {
-            self::backupLog("Updating '$name' failed: it still runs the same image and Unraid still lists an update for it, so the pull failed before it began. Is the registry reachable?", self::LOGLEVEL_ERR);
+            self::backupLog("Updating '$name' may have failed: it still runs the same image and Unraid still lists an update for it. Either the pull failed before it began (is the registry reachable?) or the registry published a newer image during the update.", self::LOGLEVEL_ERR);
             return;
         }
         self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
