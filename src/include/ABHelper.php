@@ -7,6 +7,7 @@ require_once __DIR__ . '/ABSnapshot.php';
 require_once __DIR__ . '/ABIntegrity.php';
 require_once __DIR__ . '/ABSteps.php';
 require_once __DIR__ . '/ABVerify.php';
+require_once __DIR__ . '/ABNetDeps.php';
 
 /**
  * This is a helper class for some useful things
@@ -306,6 +307,11 @@ class ABHelper {
         return is_bool($running) ? !$running : null;
     }
 
+    /** True while $name is stopped by this run and not started again */
+    public static function isStoppedByRun(string $name): bool {
+        return isset(self::$stoppedByRun[$name]);
+    }
+
     /**
      * Starts a container
      * @param $container array
@@ -318,27 +324,13 @@ class ABHelper {
             self::backupLog("Not starting " . $container['Name'] . ": this backup did not stop it.");
             return true;
         }
+        if (($held = ABNetDeps::holdStart($container)) !== null) {
+            return $held;
+        }
 
         $dockerContainerStarted = false;
         $dockerStartTry         = 1;
-        $delay                  = 0;
-
-        // @todo: Some kind of caching?
-        if (file_exists(ABSettings::$unraidAutostartFile) && $autostart = file(ABSettings::$unraidAutostartFile)) {
-            foreach ($autostart as $autostartLine) {
-                $line = explode(" ", trim($autostartLine));
-                if ($line[0] == $container['Name'] && isset($line[1])) {
-                    if (is_numeric($line[1])) {
-                        $delay = (int)$line[1];
-                    } else {
-                        self::backupLog("Ignoring non-numeric autostart delay '{$line[1]}' for {$container['Name']}", self::LOGLEVEL_WARN);
-                    }
-                    break;
-                }
-            }
-        } else {
-            self::backupLog("Docker autostart file is NOT present!", self::LOGLEVEL_DEBUG);
-        }
+        $delay                  = self::autostartDelay($container['Name']);
 
         do {
             self::backupLog("Starting {$container['Name']}... (try #$dockerStartTry) ", self::LOGLEVEL_INFO, false);
@@ -358,10 +350,12 @@ class ABHelper {
 
                 if (str_contains($dockerStartCode, "No such container")) {
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
+                    ABNetDeps::afterStart($container['Name'], false);
                     return true;
                 }
 
-                self::backupLog("Container '" . $container['Name'] . "' did not start! - Code: " . $dockerStartCode, self::LOGLEVEL_WARN, true, true);
+                $why = ABNetDeps::startFailure($container['Name']) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
+                self::backupLog("Container '" . $container['Name'] . "' did not start! - " . $why, self::LOGLEVEL_WARN, true, true);
                 if ($dockerStartTry < 3) {
                     $dockerStartTry++;
                     sleep(5);
@@ -387,7 +381,28 @@ class ABHelper {
             // Sleep 2 seconds in general
             sleep(2);
         }
+        ABNetDeps::afterStart($container['Name'], $dockerContainerStarted);
         return $dockerContainerStarted;
+    }
+
+    /** Seconds Unraid's autostart waits after starting $name, which the run waits too */
+    private static function autostartDelay(string $name): int {
+        // @todo: Some kind of caching?
+        if (!file_exists(ABSettings::$unraidAutostartFile) || !($autostart = file(ABSettings::$unraidAutostartFile))) {
+            self::backupLog("Docker autostart file is NOT present!", self::LOGLEVEL_DEBUG);
+            return 0;
+        }
+        foreach ($autostart as $autostartLine) {
+            $line = explode(" ", trim($autostartLine));
+            if ($line[0] == $name && isset($line[1])) {
+                if (is_numeric($line[1])) {
+                    return (int)$line[1];
+                }
+                self::backupLog("Ignoring non-numeric autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
+                return 0;
+            }
+        }
+        return 0;
     }
 
     /**
