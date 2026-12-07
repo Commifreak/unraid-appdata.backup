@@ -1069,7 +1069,7 @@ class ABHelper {
         $before      = $dockerClient->getContainerDetails($name);
         $imageBefore = $before['Image'] ?? null;
         $idBefore    = $before['Id'] ?? null;
-        $started     = time();
+        $started     = self::statusSecond();
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
@@ -1109,14 +1109,27 @@ class ABHelper {
 
     /** Unraid's update status of the image the update pulled; a true counts only when written during this update, as a pull that fails before it begins writes nothing (webgui#2816) */
     private static function pulledUpToDate($imageName, $since) {
-        global $dockerManPaths;
         $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
-        clearstatcache();
-        $written = @filemtime($dockerManPaths['update-status'] ?? '');
-        $fresh   = $written !== false && $written >= $since; // whole seconds: a write in the second before the update counts too
+        $written  = self::statusWritten();
+        $fresh    = $written !== false && $written >= $since;
         self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", written during it: " . ($fresh ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
         // an older true is not this pull's: another container's pull of the same image may have written it
         return $upToDate === true && !$fresh ? null : $upToDate;
+    }
+
+    /** The second an update starts in: a later one than any earlier write to Unraid's status file, whose times are whole seconds */
+    private static function statusSecond() {
+        if (self::statusWritten() >= time()) {
+            time_sleep_until(time() + 1);
+        }
+        return time();
+    }
+
+    /** When Unraid's update status file was last written, in seconds; false if it cannot be read */
+    private static function statusWritten() {
+        global $dockerManPaths;
+        clearstatcache();
+        return @filemtime($dockerManPaths['update-status'] ?? '');
     }
 
     /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
