@@ -1111,7 +1111,9 @@ class ABHelper {
     private static function pulledUpToDate($imageName, $statusesBefore) {
         $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
         $key      = $imageName !== null ? \DockerUtil::ensureImageTag($imageName) : null;
-        $changed  = $key !== null && (self::updateStatuses()[$key] ?? null) !== ($statusesBefore[$key] ?? null);
+        $after    = self::updateStatuses();
+        // an entry missing from either read is unknown: Unraid may have been rewriting the file
+        $changed  = $key !== null && isset($statusesBefore[$key], $after[$key]) && $after[$key] !== $statusesBefore[$key];
         self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", changed during it: " . ($changed ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
         // an unchanged true is not this pull's: another container's pull of the same image may have written it
         return $upToDate === true && !$changed ? null : $upToDate;
