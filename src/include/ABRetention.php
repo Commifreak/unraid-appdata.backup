@@ -55,7 +55,7 @@ class ABRetention {
         if ($gfs) {
             return array_filter(array_keys(self::PERIODS), fn($field) => self::count($settings->$field)) ? '' : ($extra ? 'the extra schedule\'s' : 'the') . ' four Grandfather-father-son fields are empty or 0';
         }
-        return self::count($settings->deleteBackupsOlderThan) ? '' : self::label('deleteBackupsOlderThan', $extra) . ' is ' . (trim((string)$settings->deleteBackupsOlderThan) === '' ? 'empty' : '0');
+        return self::count($settings->deleteBackupsOlderThan) || self::count($settings->keepMinBackups) ? '' : self::label('deleteBackupsOlderThan', $extra) . ' and ' . lcfirst(self::LABELS['keepMinBackups']) . ' are empty or 0';
     }
 
     /** The sets to keep (path => why), all of them while off() says why; $sets: this run's type, newest first; $good: those that finished without errors */
@@ -86,7 +86,10 @@ class ABRetention {
         foreach (array_slice($good, 0, $min) as $set) {
             $kept[$set] = "one of the newest $min good sets";
         }
-        $days   = self::count($settings->deleteBackupsOlderThan);
+        $days = self::count($settings->deleteBackupsOlderThan);
+        if (!$days) { // 0 or empty: Keep at least alone decides, a set named in the future too
+            return $kept;
+        }
         $cutoff = (clone $now)->modify("-$days days")->getTimestamp();
         foreach ($sets as $set) {
             if (!isset($kept[$set]) && ABStatus::setTime(basename($set)) >= $cutoff) {
@@ -112,6 +115,9 @@ class ABRetention {
         }
         $days = self::count($settings->deleteBackupsOlderThan);
         $min  = self::count($settings->keepMinBackups);
+        if (!$days) {
+            return "no age limit, keep the newest $min good " . ($min === 1 ? 'set' : 'sets');
+        }
         return "older than $days " . ($days === 1 ? 'day' : 'days') . ' deleted, keep at least ' . ($min ?: 'none');
     }
 }
