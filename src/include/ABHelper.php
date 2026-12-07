@@ -1069,7 +1069,7 @@ class ABHelper {
         $before      = $dockerClient->getContainerDetails($name);
         $imageBefore = $before['Image'] ?? null;
         $idBefore    = $before['Id'] ?? null;
-        $started     = self::statusSecond();
+        $statuses    = self::updateStatuses();
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
@@ -1104,32 +1104,23 @@ class ABHelper {
             }
         }
         // update_container records the status under its template's image name, which the recreated container carries
-        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, self::pulledUpToDate($after['Config']['Image'] ?? null, $started));
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, self::pulledUpToDate($after['Config']['Image'] ?? null, $statuses));
     }
 
-    /** Unraid's update status of the image the update pulled; a true counts only when written during this update, as a pull that fails before it begins writes nothing (webgui#2816) */
-    private static function pulledUpToDate($imageName, $since) {
+    /** Unraid's update status of the image the update pulled; a true counts only when this update changed the image's entry, as a pull that fails before it begins writes nothing (webgui#2816) */
+    private static function pulledUpToDate($imageName, $statusesBefore) {
         $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
-        $written  = self::statusWritten();
-        $fresh    = $written !== false && $written >= $since;
-        self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", written during it: " . ($fresh ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
-        // an older true is not this pull's: another container's pull of the same image may have written it
-        return $upToDate === true && !$fresh ? null : $upToDate;
+        $key      = $imageName !== null ? \DockerUtil::ensureImageTag($imageName) : null;
+        $changed  = $key !== null && (self::updateStatuses()[$key] ?? null) !== ($statusesBefore[$key] ?? null);
+        self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", changed during it: " . ($changed ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
+        // an unchanged true is not this pull's: another container's pull of the same image may have written it
+        return $upToDate === true && !$changed ? null : $upToDate;
     }
 
-    /** The second an update starts in: a later one than any earlier write to Unraid's status file, whose times are whole seconds */
-    private static function statusSecond() {
-        if (self::statusWritten() >= time()) {
-            time_sleep_until(time() + 1);
-        }
-        return time();
-    }
-
-    /** When Unraid's update status file was last written, in seconds; false if it cannot be read */
-    private static function statusWritten() {
+    /** Unraid's stored update status of every image, by image name with its tag */
+    private static function updateStatuses() {
         global $dockerManPaths;
-        clearstatcache();
-        return @filemtime($dockerManPaths['update-status'] ?? '');
+        return \DockerUtil::loadJSON($dockerManPaths['update-status'] ?? '');
     }
 
     /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
