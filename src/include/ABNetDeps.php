@@ -8,8 +8,11 @@ class ABNetDeps {
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
 
-    /** Network containers whose start failed in this run, as name => true */
+    /** Network containers whose start failed in this pass, as name => true */
     private static array $notStarted = [];
+
+    /** Containers a failed network container's error already named, as name => true */
+    private static array $reported = [];
 
     /** Before $container's start: null to start it now, true when it waits for its network container, false when that one did not start */
     public static function holdStart(array $container): ?bool {
@@ -18,12 +21,20 @@ class ABNetDeps {
             return null;
         }
         if (isset(self::$notStarted[$network])) {
-            self::reportNotStarted($container['Name'], $network);
+            if (!isset(self::$reported[$container['Name']])) {
+                ABHelper::backupLog("'{$container['Name']}' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
+            }
             return false;
         }
         ABHelper::backupLog("Starting '{$container['Name']}' after '$network', whose network it uses.");
         self::$waiting[$network][$container['Name']] = $container;
         return true;
+    }
+
+    /** Before the pass that starts again what an aborted run stopped: a network container that failed is tried again, so its dependents wait for it again */
+    public static function forgetFailures(): void {
+        self::$notStarted = [];
+        self::$reported   = [];
     }
 
     /** After $name's start: starts the containers waiting for it and restarts the running ones, left on its old network; when it did not start, reports both */
@@ -32,15 +43,9 @@ class ABNetDeps {
         unset(self::$waiting[$name]);
         if (!$started) {
             self::$notStarted[$name] = true;
-            foreach ($waiting as $container) {
-                self::reportNotStarted($container['Name'], $name);
-            }
-            foreach (self::runningOn($name) as $ct) {
-                ABHelper::backupLog("'{$ct['Name']}' uses the network of '$name', which did not start: restart '{$ct['Name']}' once '$name' runs.", ABHelper::LOGLEVEL_WARN);
-            }
+            self::reportNetworkDown($name, array_keys($waiting));
             return;
         }
-        unset(self::$notStarted[$name]);
         foreach ($waiting as $container) {
             ABHelper::setCurrentContainerName($container); // its lines go under its own name
             ABHelper::startContainer($container);
@@ -63,7 +68,7 @@ class ABNetDeps {
                 continue;
             }
             if (!empty($ct['Paused'])) {
-                ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', which just restarted, so restart '{$ct['Name']}' after unpausing it.", ABHelper::LOGLEVEL_WARN);
+                ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', which just restarted, so restart '{$ct['Name']}' after unpausing it" . self::andThen($ct['Name'], $all) . '.', ABHelper::LOGLEVEL_WARN);
                 continue;
             }
             if (self::restart($ct['Name'], $name, !$chained)) {
@@ -72,9 +77,55 @@ class ABNetDeps {
         }
     }
 
+    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running */
+    private static function reportNetworkDown(string $name, array $waiting): void {
+        $all  = self::containers();
+        $down = array_values(array_unique(array_merge($waiting, array_keys(array_filter($all, fn($ct) => self::networkMode($ct) === $name && ABHelper::isStoppedByRun($ct['Name']))))));
+        $up   = self::chain($name, $all);
+        $said = [];
+        if ($down) {
+            $said[] = 'Not started: ' . self::names($down) . '.';
+        }
+        if ($up) {
+            $said[] = "Restart these once '$name' runs, in this order: " . self::names($up) . '.';
+        }
+        if (!$all) {
+            $said[] = "Docker's container list could not be read, so running containers that use its network are not listed: restart those once '$name' runs.";
+        }
+        if (!$said) {
+            return;
+        }
+        self::$reported += array_fill_keys($down, true);
+        ABHelper::backupLog("'$name' did not start, so the containers that use its network have none. " . implode(' ', $said), ABHelper::LOGLEVEL_ERR);
+    }
+
     /** The running (or paused) containers on $name's network */
     private static function runningOn(string $name, ?array $all = null): array {
         return array_filter($all ?? self::containers(), fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
+    }
+
+    /** The running containers on $name's network, then on theirs: the order to restart them in */
+    private static function chain(string $name, array $all): array {
+        $found = [];
+        for ($next = [$name]; $next;) {
+            $on = [];
+            foreach ($next as $network) {
+                $on = array_merge($on, array_keys(self::runningOn($network, $all)));
+            }
+            $found = array_merge($found, $on); // a container has one network mode, so this is a tree
+            $next  = $on;
+        }
+        return $found;
+    }
+
+    /** ", then 'a', 'b'" for the containers chained behind $name, which its restart does not reach; '' when there are none */
+    private static function andThen(string $name, array $all): string {
+        $chain = self::chain($name, $all);
+        return $chain ? ', then ' . self::names($chain) : '';
+    }
+
+    private static function names(array $names): string {
+        return implode(', ', array_map(fn($n) => "'$n'", $names));
     }
 
     /** Why $name cannot start when its network container is not running or gone, for the start failure's log line; null otherwise */
@@ -102,17 +153,13 @@ class ABNetDeps {
         return str_starts_with($mode, 'container:') && $mode !== 'container:???' ? substr($mode, strlen('container:')) : null;
     }
 
-    private static function reportNotStarted(string $name, string $network): void {
-        ABHelper::backupLog("'$name' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
-    }
-
     /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
     private static function restart(string $dependent, string $network, bool $tip): bool {
         global $dockerClient;
         $code = $dockerClient->restartContainer($dependent);
         if ($code !== true) {
             $said = is_string($code) ? " (Docker: $code)" : '';
-            ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab.", ABHelper::LOGLEVEL_WARN);
+            ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab" . self::andThen($dependent, self::containers()) . '.', ABHelper::LOGLEVEL_WARN);
             return false;
         }
         $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';

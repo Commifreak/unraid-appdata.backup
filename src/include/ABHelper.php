@@ -348,7 +348,7 @@ class ABHelper {
                     continue;
                 }
 
-                if (str_contains($dockerStartCode, "No such container")) {
+                if (str_contains($dockerStartCode, "No such container") && !$dockerClient->doesContainerExist($container['Name'])) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
                     ABNetDeps::afterStart($container['Name'], false);
                     return true;
@@ -1223,6 +1223,7 @@ class ABHelper {
             return;
         }
         self::backupLog("Backup cancelled! Starting the containers this run stopped: " . implode(', ', array_keys($toStart)), self::LOGLEVEL_WARN);
+        ABNetDeps::forgetFailures();
         foreach ($toStart as $container) {
             self::setCurrentContainerName($container);
             ABSteps::detail($container['Name']);
