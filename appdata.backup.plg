@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.04">
-        <!ENTITY sha256    "b9a95e462799fc1fec1be7d90544067804edb0a9ea2c3f908a42778380029081">
+        <!ENTITY version   "2026.12.08">
+        <!ENTITY sha256    "9ba694ed7b0f4173075a575cfa92b1be018e01ba3a732c59eb4f04cead03133a">
         <!ENTITY launch    "Settings/AB.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,10 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+
+###2026.12.08
+- 🩹 Fix By age with days empty or 0 deleting nothing: all but the newest Keep at least good sets are deleted again, as up to 2026.11.18 (chodeus)
+- 🔧 To keep every set with By age, empty both fields: if you emptied only the days for that, empty Keep at least too before updating (chodeus)
 
 ###2026.12.04
 - ➕ Retention can keep one backup a day, week, month and year (GFS) (chodeus)
