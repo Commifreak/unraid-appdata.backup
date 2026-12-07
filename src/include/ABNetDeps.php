@@ -26,7 +26,7 @@ class ABNetDeps {
         return true;
     }
 
-    /** After $name's start: starts the containers waiting for it and restarts the running (not paused) ones, left on its old network; when it did not start, reports the waiting ones */
+    /** After $name's start: starts the containers waiting for it and restarts the running ones, left on its old network; when it did not start, reports both */
     public static function afterStart(string $name, bool $started): void {
         $waiting = self::$waiting[$name] ?? [];
         unset(self::$waiting[$name]);
@@ -35,22 +35,46 @@ class ABNetDeps {
             foreach ($waiting as $container) {
                 self::reportNotStarted($container['Name'], $name);
             }
+            foreach (self::runningOn($name) as $ct) {
+                ABHelper::backupLog("'{$ct['Name']}' uses the network of '$name', which did not start: restart '{$ct['Name']}' once '$name' runs.", ABHelper::LOGLEVEL_WARN);
+            }
             return;
         }
         unset(self::$notStarted[$name]);
         foreach ($waiting as $container) {
+            ABHelper::setCurrentContainerName($container); // its lines go under its own name
             ABHelper::startContainer($container);
         }
+        if ($waiting) {
+            ABHelper::setCurrentContainerName(['Name' => $name, 'isGroup' => false]);
+        }
+        self::restartDependents($name, array_keys($waiting));
+    }
+
+    /** Restarts the running containers on $name's network, which just restarted, then the ones on theirs; $skip have just started */
+    private static function restartDependents(string $name, array $skip = [], bool $chained = false): void {
         $all = self::containers();
         if (!isset($all[$name])) { // it just started, so a list without it is a failed read
             ABHelper::backupLog("Docker's container list could not be read after '$name' started, so a container using its network may be left without one: restart those from the Docker tab.", ABHelper::LOGLEVEL_WARN);
             return;
         }
-        foreach ($all as $ct) {
-            if (self::networkMode($ct) === $name && !empty($ct['Running']) && empty($ct['Paused']) && !isset($waiting[$ct['Name']])) {
-                self::restart($ct['Name'], $name);
+        foreach (self::runningOn($name, $all) as $ct) {
+            if (in_array($ct['Name'], $skip, true)) {
+                continue;
+            }
+            if (!empty($ct['Paused'])) {
+                ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', which just restarted, so restart '{$ct['Name']}' after unpausing it.", ABHelper::LOGLEVEL_WARN);
+                continue;
+            }
+            if (self::restart($ct['Name'], $name, !$chained)) {
+                self::restartDependents($ct['Name'], [], true); // Docker allows a chain: one on this one's network stays on the old one
             }
         }
+    }
+
+    /** The running (or paused) containers on $name's network */
+    private static function runningOn(string $name, ?array $all = null): array {
+        return array_filter($all ?? self::containers(), fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
     }
 
     /** Why $name cannot start when its network container is not running or gone, for the start failure's log line; null otherwise */
@@ -82,16 +106,18 @@ class ABNetDeps {
         ABHelper::backupLog("'$name' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
     }
 
-    private static function restart(string $dependent, string $network): void {
+    /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
+    private static function restart(string $dependent, string $network, bool $tip): bool {
         global $dockerClient;
         $code = $dockerClient->restartContainer($dependent);
         if ($code !== true) {
             $said = is_string($code) ? " (Docker: $code)" : '';
             ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab.", ABHelper::LOGLEVEL_WARN);
-            return;
+            return false;
         }
-        $hint = self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
+        $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
         ABHelper::backupLog("Restarted '$dependent': it uses the network of '$network', which just restarted.$hint");
+        return true;
     }
 
     /** True when Stop, backup, start handles $dependent in its own turn, outside $network's group: one group would stop and start the two together */
