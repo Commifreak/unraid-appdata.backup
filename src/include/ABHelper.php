@@ -355,7 +355,7 @@ class ABHelper {
                     return true;
                 }
 
-                $why = ABNetDeps::startFailure($container['Name']) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
+                $why = ABNetDeps::startFailure($container['Name'], (string)$dockerStartCode) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
                 self::backupLog("Container '" . $container['Name'] . "' did not start! - " . $why, self::LOGLEVEL_WARN, true, true);
                 if ($dockerStartTry < 3 && !$missing) { // a 404 here names the network container: a retry cannot bring it back
                     $dockerStartTry++;

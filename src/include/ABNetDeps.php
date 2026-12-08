@@ -166,15 +166,15 @@ class ABNetDeps {
         return implode(', ', array_map(fn($n) => "'$n'", $names));
     }
 
-    /** Why $name cannot start when its network container is not running or gone, for the start failure's log line; null otherwise */
-    public static function startFailure(string $name): ?string {
+    /** Why $name, refused with Docker's $code, cannot start when its network container is not running or Unraid cannot name it, for the start failure's log line; null otherwise */
+    public static function startFailure(string $name, string $code): ?string {
         $all = self::containers();
         if (!str_starts_with((string)($all[$name]['NetworkMode'] ?? ''), 'container:')) {
             return null;
         }
         $network = self::networkMode($all[$name]);
         if ($network === null) {
-            return "The container whose network it uses no longer exists, as after an update. Open Unraid's Docker tab and accept its offer to rebuild it.";
+            return "Code: $code. Unraid cannot name the container whose network it uses: if that container was removed or recreated, as by an update, open Unraid's Docker tab and accept its offer to rebuild '$name'."; // ??? also when its docker inspect failed
         }
         return empty($all[$network]['Running']) ? "'$network', whose network it uses, is not running." : null;
     }

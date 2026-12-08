@@ -12,7 +12,7 @@ A backup plugin for your Docker containers' appdata and templates, and some more
 - Backs up each container's appdata into its own archive, plus the container templates; volumes outside your appdata folders too, if you want
 - Optional compression (gzip, or zstd on as many cores as you choose) and a verify of each archive
 - Stops containers for their backup and starts them again: all at once or one after the other, in the plugin's order or the Docker tab's, with their autostart delays
-- Containers that use another container's network start after it, and are restarted when it restarts
+- Containers that use another container's network start after it; running ones are restarted when it restarts, and a paused one gets a warning to restart it after unpausing
 - With "Use snapshots" (ZFS or btrfs), containers start again as soon as their snapshot is taken
 - Updates containers after their backup, when an update is available
 - Also backs up the flash drive (with an optional second copy), VM meta and any extra files or folders; or only the flash drive
