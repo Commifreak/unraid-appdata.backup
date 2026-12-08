@@ -14,7 +14,7 @@ class ABNetDeps {
     /** Containers a failed network container's error already named, as name => true */
     private static array $reported = [];
 
-    /** Before $container's start: null to start it now, true when it waits for its network container, false when that one did not start and is not running */
+    /** Before $container's start: null to start it now, true when it waits for its network container, false when that one did not start and Docker does not list it running */
     public static function holdStart(array $container): ?bool {
         $all     = self::containers();
         $network = self::networkMode($all[$container['Name']] ?? self::atRunStart($container['Name']));
@@ -208,7 +208,7 @@ class ABNetDeps {
         $code = $dockerClient->restartContainer($dependent);
         if ($code !== true) {
             $said = is_string($code) ? " (Docker: $code)" : '';
-            ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab" . self::andThen($dependent, self::containers()) . '.', ABHelper::LOGLEVEL_ERR); // down or on the old network either way: an error always notifies
+            ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab" . self::andThen($dependent, self::containers()) . '.', ABHelper::LOGLEVEL_ERR); // down or on the old network either way: an error notifies under Errors only too
             return false;
         }
         $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
