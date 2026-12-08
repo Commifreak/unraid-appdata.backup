@@ -386,7 +386,7 @@ class ABHelper {
     }
 
     /** Seconds Unraid's autostart waits after starting $name, which the run waits too */
-    private static function autostartDelay(string $name): int {
+    public static function autostartDelay(string $name): int {
         // @todo: Some kind of caching?
         if (!file_exists(ABSettings::$unraidAutostartFile) || !($autostart = file(ABSettings::$unraidAutostartFile))) {
             self::backupLog("Docker autostart file is NOT present!", self::LOGLEVEL_DEBUG);

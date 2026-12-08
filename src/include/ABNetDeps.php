@@ -16,7 +16,7 @@ class ABNetDeps {
 
     /** Before $container's start: null to start it now, true when it waits for its network container, false when that one did not start */
     public static function holdStart(array $container): ?bool {
-        $network = self::networkMode(self::containers()[$container['Name']] ?? []);
+        $network = self::networkMode(self::containers()[$container['Name']] ?? self::atRunStart($container['Name']));
         if ($network === null || !ABHelper::isStoppedByRun($network)) {
             return null;
         }
@@ -160,6 +160,13 @@ class ABNetDeps {
         return empty($all[$network]['Running']) ? "'$network', whose network it uses, is not running." : null;
     }
 
+    /** $name as Docker listed it when the run began, for a list read now that lacks it: the read failed, or Docker removed it since */
+    private static function atRunStart(string $name): array {
+        global $dockerContainers;
+        ABHelper::backupLog("'$name' is not in Docker's container list now: its network mode is taken from the list read when the run began.", ABHelper::LOGLEVEL_DEBUG);
+        return array_column($dockerContainers ?: [], null, 'Name')[$name] ?? [];
+    }
+
     /** Docker's containers as Unraid lists them, by name */
     private static function containers(): array {
         global $dockerClient;
@@ -183,6 +190,10 @@ class ABNetDeps {
         }
         $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
         ABHelper::backupLog("Restarted '$dependent': it uses the network of '$network', which just restarted.$hint");
+        if ($delay = ABHelper::autostartDelay($dependent)) { // as after the run's own starts
+            ABHelper::backupLog("'$dependent' has a delay set, waiting $delay seconds before carrying on");
+            sleep($delay);
+        }
         return true;
     }
 
