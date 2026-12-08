@@ -146,16 +146,11 @@ class ABNetDeps {
         return $order;
     }
 
-    /** The running containers on $name's network, then on theirs: the order to restart them in */
+    /** The running containers on $name's network, each followed by the ones on its network: the order restartDependents restarts them in */
     private static function chain(string $name, array $all): array {
         $found = [];
-        for ($next = [$name]; $next;) {
-            $on = [];
-            foreach ($next as $network) {
-                $on = array_merge($on, array_keys(self::inStartOrder(self::runningOn($network, $all))));
-            }
-            $found = array_merge($found, $on); // a container has one network mode, so this is a tree
-            $next  = $on;
+        foreach (array_keys(self::inStartOrder(self::runningOn($name, $all))) as $on) {
+            $found = array_merge($found, [$on], self::chain($on, $all)); // a container has one network mode, so this is a tree
         }
         return $found;
     }
@@ -190,9 +185,10 @@ class ABNetDeps {
         return array_column($dockerContainers ?: [], null, 'Name')[$name] ?? [];
     }
 
-    /** Docker's containers as Unraid lists them, by name */
+    /** Docker's containers as Unraid lists them now, by name */
     private static function containers(): array {
         global $dockerClient;
+        $dockerClient->flushCaches(); // Unraid keeps one list per process: a start from the Docker tab, or a failed read, would stick
         return array_column($dockerClient->getDockerContainers() ?: [], null, 'Name');
     }
 
