@@ -312,6 +312,11 @@ class ABHelper {
         return isset(self::$stoppedByRun[$name]);
     }
 
+    /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
+    public static function isGone($details): bool {
+        return str_starts_with((string)($details['message'] ?? ''), 'No such container');
+    }
+
     /**
      * Starts a container
      * @param $container array
@@ -349,7 +354,7 @@ class ABHelper {
                 }
 
                 $missing = str_contains($dockerStartCode, "No such container");
-                if ($missing && !$dockerClient->doesContainerExist($container['Name'])) { // an older Docker may say it of the network container
+                if ($missing && self::isGone($dockerClient->getContainerDetails($container['Name']))) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
                     ABNetDeps::afterStart($container['Name'], false);
                     return true;
@@ -1092,16 +1097,16 @@ class ABHelper {
             exec(ABSettings::DOCKER_SCRIPTS . '/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
             self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
 
-            // update_container removes and recreates the container, so a missing one means the recreate failed.
+            // update_container removes and recreates the container, so Docker's 404 means the recreate failed.
             $dockerClient->flushCaches();
-            if (!$dockerClient->doesContainerExist($name)) {
+            $after = $dockerClient->getContainerDetails($name);
+            if (self::isGone($after)) {
                 self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
                 return;
             }
 
             // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
             // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
-            $after      = $dockerClient->getContainerDetails($name);
             $imageAfter = $after['Image'] ?? null;
             $idAfter    = $after['Id'] ?? null;
             self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);

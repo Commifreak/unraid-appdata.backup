@@ -32,7 +32,11 @@ class ABNetDeps {
             return null;
         }
         if (!ABHelper::isStoppedByRun($network)) {
-            if (!self::stale($name) || self::rebuild($name, $network, false)) {
+            $stale = self::stale($name, $network);
+            if ($stale === null) {
+                self::unsure($name, $network); // its start shows Docker's answer
+            }
+            if (!$stale || self::rebuild($name, $network, false)) {
                 return null;
             }
             self::reportNetworkDown($name, 'rebuild');
@@ -74,16 +78,19 @@ class ABNetDeps {
     /** After the run's update of $name ($before/$after: Docker's inspect): a new Id leaves the containers on its network on the old one; rebuilt now if it runs again (it ran before), else after its start */
     public static function updated(string $name, ?array $before, ?array $after): void {
         global $dockerContainers;
+        $all = self::containers();
         $old = $before['Id'] ?? array_column($dockerContainers ?: [], 'Id', 'Name')[$name] ?? null; // Unraid's list holds the first 12 characters
-        if ($old === null || str_starts_with((string)($after['Id'] ?? ''), $old)) {
-            return; // untouched; an unreadable $after counts as recreated: stale() asks Docker
+        $id  = $after['Id'] ?? $all[$name]['Id'] ?? null; // its inspect failed: the list's
+        if ($old === null || ($id !== null && (str_starts_with($id, $old) || str_starts_with($old, $id)))) {
+            return; // untouched
         }
-        self::$recreated[$old] = $name;
-        if (empty($after['State']['Running'])) {
+        self::$recreated[$old] = $name; // an unknown Id counts too: stale() asks Docker
+        $running = $after['State']['Running'] ?? $all[$name]['Running'] ?? null;
+        if ($running === null) {
+            ABHelper::backupLog("Docker could not be read after the update of '$name', so the running containers on its network were not checked: if one cannot reach anything, rebuild it from the Docker tab.", ABHelper::LOGLEVEL_WARN);
             return;
         }
-        $all = self::containers();
-        if (!$all || self::runningOn($name, $all)) { // a failed read: restartDependents says so
+        if ($running && (!$all || self::runningOn($name, $all))) { // a failed read: restartDependents says so
             self::waitDelay($name); // as the run's own start does before the next
             self::restartDependents($name);
         }
@@ -106,20 +113,23 @@ class ABNetDeps {
                 continue;
             }
             $now   = $dockerClient->getContainerDetails($ct['Name'])['State'] ?? $ct; // earlier restarts and delays take time; the list's answer if this read fails
-            $stale = self::stale($ct['Name']);
+            $stale = self::stale($ct['Name'], $name);
             if (empty($now['Running'])) {
                 ABHelper::backupLog("Not restarting '{$ct['Name']}': it stopped after the container list was read.", ABHelper::LOGLEVEL_DEBUG);
             } elseif (!empty($now['Paused'])) {
-                $fix = $stale ? 'which this run recreated: after unpausing it, ' . self::rebuildHow($ct['Name']) : "which just restarted, so restart '{$ct['Name']}' after unpausing it";
+                $fix = $stale !== false ? 'which this run recreated: after unpausing it, ' . self::rebuildHow($ct['Name']) : "which just restarted, so restart '{$ct['Name']}' after unpausing it";
                 ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', $fix" . self::andThen($ct['Name'], $all) . '.', ABHelper::LOGLEVEL_WARN);
+            } elseif ($stale === null) {
+                self::unsure($ct['Name'], $name);
             } elseif ($stale ? self::rebuild($ct['Name'], $name, true) : self::restart($ct['Name'], $name, !$chained)) {
                 self::restartDependents($ct['Name'], [], true); // Docker allows a chain: one on this one's network stays on the old one
             }
         }
     }
 
-    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those; $verb: what those need once it runs (after a failed rebuild of it, a rebuild) */
-    private static function reportNetworkDown(string $name, string $verb = 'restart'): void {
+    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those; $verb: what those need once it runs, a rebuild when this run recreated it (or failed to rebuild it), else a restart */
+    private static function reportNetworkDown(string $name, ?string $verb = null): void {
+        $verb ??= in_array($name, self::$recreated, true) ? 'rebuild' : 'restart';
         $all  = self::containers();
         $down = [];
         for ($next = [$name]; $next;) {
@@ -243,7 +253,6 @@ class ABNetDeps {
 
     /** The container holding the Id $name's network mode points at, or the one this run recreated from it; when Docker cannot be read, the one the list read when the run began names; null when none names one */
     private static function byId(string $name): ?string {
-        global $dockerClient;
         if (isset(self::$named[$name])) {
             return self::$named[$name];
         }
@@ -251,7 +260,14 @@ class ABNetDeps {
         if ($id === false) {
             return self::runStartNetwork($name); // not kept: the next read may name it by its Id
         }
-        $found = $id === null ? '' : (self::recreatedFrom($id) ?? ltrim((string)($dockerClient->getContainerDetails($id)['Name'] ?? ''), '/'));
+        $found = $id === null ? '' : self::recreatedFrom($id);
+        if ($found === null) {
+            $ct = self::inspect($id);
+            if ($ct === false) {
+                return self::runStartNetwork($name); // as above
+            }
+            $found = ltrim((string)($ct['Name'] ?? ''), '/');
+        }
         if ($found === '') {
             return null;
         }
@@ -261,12 +277,18 @@ class ABNetDeps {
 
     /** The Id of the container whose network $name uses, as Docker stores it; null for another mode or a gone container; false when Docker could not be read */
     private static function networkId(string $name): string|false|null {
+        $ct = self::inspect($name);
+        return $ct === false ? false : self::target((string)($ct['HostConfig']['NetworkMode'] ?? ''));
+    }
+
+    /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */
+    private static function inspect(string $name): array|false|null {
         global $dockerClient;
         $ct = $dockerClient->getContainerDetails($name);
-        if (!isset($ct['Id']) && empty($ct['message'])) {
-            return false;
+        if (isset($ct['Id'])) {
+            return $ct;
         }
-        return self::target((string)($ct['HostConfig']['NetworkMode'] ?? ''));
+        return ABHelper::isGone($ct) ? null : false;
     }
 
     /** The container whose network $name used when the run began, as the list read then names it; null when it named none */
@@ -275,14 +297,25 @@ class ABNetDeps {
         return $then !== '???' ? $then : null;
     }
 
-    /** True when $name still uses the network of a container this run recreated, by an Id Docker no longer has: only a rebuild moves it onto the new one */
-    private static function stale(string $name): bool {
-        global $dockerClient;
-        $id = self::$recreated ? self::networkId($name) : null;
-        if ($id === false) { // Docker could not be read: judged by the list read when the run began
-            return in_array(self::runStartNetwork($name), self::$recreated, true);
+    /** True when $name still uses the network of $network, which this run recreated, by an Id Docker no longer has: only a rebuild moves it onto the new one; null when Docker could not be read to tell */
+    private static function stale(string $name, string $network): ?bool {
+        if (!in_array($network, self::$recreated, true)) {
+            return false;
         }
-        return $id !== null && self::recreatedFrom($id) !== null && !isset($dockerClient->getContainerDetails($id)['Id']); // a failed read counts as gone
+        $id = self::networkId($name);
+        if ($id === false) {
+            return null;
+        }
+        if ($id === null || self::recreatedFrom($id) === null) {
+            return false;
+        }
+        $old = self::inspect($id);
+        return $old === false ? null : $old === null;
+    }
+
+    /** The warning for a container stale() could not judge: a rebuild is the fix if it is still on the old network */
+    private static function unsure(string $name, string $network): void {
+        ABHelper::backupLog("Docker could not be read to tell whether '$name' still uses the network of '$network' from before this run recreated it. If '$name' cannot start or reach anything, " . self::rebuildHow($name) . self::andThen($name, self::containers()) . '.', ABHelper::LOGLEVEL_WARN);
     }
 
     /** The container this run recreated from the Id $id, or null */
@@ -320,12 +353,12 @@ class ABNetDeps {
         if ($old !== null) {
             self::$recreated[$old] = $dependent; // the ones on its network point at its old Id, if it changed
         }
-        $now = $dockerClient->getContainerDetails($dependent);
-        if (!empty($now['message'])) { // Docker's 404
+        $now = self::inspect($dependent);
+        if ($now === null) {
             ABHelper::backupLog("Rebuilding '$dependent' removed it and could not create it again: add it on the Docker tab (Add Container, then '$dependent' under User templates)" . ($behind ? ', then rebuild ' . self::names($behind) . ' from there' : '') . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
-        if (!isset($now['Id'])) {
+        if ($now === false) {
             ABHelper::backupLog("Could not check whether rebuilding '$dependent' worked, as Docker could not be read: if it is stopped or cannot connect, $how$then.", ABHelper::LOGLEVEL_WARN);
             return !$run; // held: the run's own start shows Docker's answer
         }
@@ -334,25 +367,27 @@ class ABNetDeps {
             ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
-        ABHelper::backupLog("Rebuilt '$dependent': it uses the network of '$network', which this run recreated.");
-        self::matchState($dependent, $run, $now);
-        return true;
+        ABHelper::backupLog("Rebuilt '$dependent' from its Unraid template: this run recreated '$network', whose network it used."); // the template sets its network, as for the Docker tab's rebuild
+        return self::matchState($dependent, $run, $now, $behind);
     }
 
-    /** After $dependent's rebuild ($now: Docker's inspect): started if it ran before ($run) and the script left it stopped (not in autostart), else stopped, if the script started it, for the run's own start */
-    private static function matchState(string $dependent, bool $run, array $now): void {
+    /** After $dependent's rebuild ($now: Docker's inspect): started if it ran before ($run) and the script left it stopped (not in autostart), else stopped, if the script started it, for the run's own start; false when that start failed, so $behind, on its old Id, is not rebuilt yet */
+    private static function matchState(string $dependent, bool $run, array $now, array $behind): bool {
         global $dockerClient;
         if ($run !== !empty($now['State']['Running'])) {
             $code = $run ? $dockerClient->startContainer($dependent) : $dockerClient->stopContainer($dependent); // stopped: the run's start would find it running
             if ($code !== true && $run) {
-                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab.', ABHelper::LOGLEVEL_ERR);
-            } elseif ($code !== true) {
+                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab' . ($behind ? ', then rebuild ' . self::names($behind) : '') . '.', ABHelper::LOGLEVEL_ERR);
+                return false;
+            }
+            if ($code !== true) {
                 ABHelper::backupLog("'$dependent' was rebuilt, but stopping it again for the run's own start failed (Code: $code): that start finds it running.", ABHelper::LOGLEVEL_WARN);
             }
         }
         if ($run) {
             self::waitDelay($dependent);
         }
+        return true;
     }
 
     /** What moves $name onto its network container's new Id: Unraid's rebuild from its template, else whatever made it */
