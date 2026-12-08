@@ -23,6 +23,7 @@ class ABNetDeps {
         if (isset(self::$notStarted[$network])) {
             if (!isset(self::$reported[$container['Name']])) {
                 ABHelper::backupLog("'{$container['Name']}' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
+                self::reportNetworkDown($container['Name']); // as for a failed start: the ones on its network are not held for it
             }
             return false;
         }
@@ -118,9 +119,21 @@ class ABNetDeps {
         return array_values(array_unique(array_merge($held, array_keys(array_filter($all, fn($ct) => self::networkMode($ct) === $network && ABHelper::isStoppedByRun($ct['Name']))))));
     }
 
-    /** The running (or paused) containers on $name's network */
-    private static function runningOn(string $name, ?array $all = null): array {
-        return array_filter($all ?? self::containers(), fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
+    /** The running (or paused) containers on $name's network, in the run's start order */
+    private static function runningOn(string $name, array $all): array {
+        $on = array_filter($all, fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
+        return $on ? array_column(ABHelper::sortContainers(array_values($on), self::startOrder(), false, false, array_keys($on)), null, 'Name') : [];
+    }
+
+    /** The run's start order with each group's members in the group's place, for sortContainers */
+    private static function startOrder(): array {
+        global $abSettings;
+        $order = [];
+        foreach ($abSettings->containerOrder as $entry) {
+            $group = str_starts_with((string)$entry, '__grp__') ? substr($entry, strlen('__grp__')) : null;
+            $order = array_merge($order, $group === null ? [$entry] : (array)($abSettings->containerGroupOrder[$group] ?? []));
+        }
+        return $order;
     }
 
     /** The running containers on $name's network, then on theirs: the order to restart them in */

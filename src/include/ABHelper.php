@@ -348,7 +348,8 @@ class ABHelper {
                     continue;
                 }
 
-                if (str_contains($dockerStartCode, "No such container") && !$dockerClient->doesContainerExist($container['Name'])) { // an older Docker may say it of the network container
+                $missing = str_contains($dockerStartCode, "No such container");
+                if ($missing && !$dockerClient->doesContainerExist($container['Name'])) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
                     ABNetDeps::afterStart($container['Name'], false);
                     return true;
@@ -356,11 +357,11 @@ class ABHelper {
 
                 $why = ABNetDeps::startFailure($container['Name']) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
                 self::backupLog("Container '" . $container['Name'] . "' did not start! - " . $why, self::LOGLEVEL_WARN, true, true);
-                if ($dockerStartTry < 3) {
+                if ($dockerStartTry < 3 && !$missing) { // a 404 here names the network container: a retry cannot bring it back
                     $dockerStartTry++;
                     sleep(5);
                 } else {
-                    self::backupLog("Container '" . $container['Name'] . "' did not start after multiple tries, skipping. More info in debug log", self::LOGLEVEL_ERR);
+                    self::backupLog("Container '" . $container['Name'] . "' did not start" . ($missing ? '' : ' after multiple tries') . ", skipping. More info in debug log", self::LOGLEVEL_ERR);
                     $output = null;
                     exec("docker ps -a", $output);
                     self::backupLog(self::dump('docker ps -a', $output), self::LOGLEVEL_DEBUG);
