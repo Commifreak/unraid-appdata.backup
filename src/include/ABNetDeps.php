@@ -46,32 +46,24 @@ class ABNetDeps {
         }
         $waiting = self::$waiting[$name] ?? [];
         unset(self::$waiting[$name]);
-        foreach ($waiting as $container) {
-            ABHelper::setCurrentContainerName($container); // its lines go under its own name
-            ABHelper::startContainer($container);
-        }
-        if ($waiting) {
-            ABHelper::setCurrentContainerName(['Name' => $name, 'isGroup' => false]);
-        }
-        self::restartDependents($name, array_keys($waiting));
+        self::restartDependents($name, $waiting);
     }
 
-    /** Restarts the running containers on $name's network, which just restarted, then the ones on theirs; $skip have just started */
-    private static function restartDependents(string $name, array $skip = [], bool $chained = false): void {
+    /** In the run's start order: starts $waiting, held for $name, and restarts the running containers on $name's network, which just restarted, each restart followed by the ones on its network */
+    private static function restartDependents(string $name, array $waiting = [], bool $chained = false): void {
         $all = self::containers();
         if (!isset($all[$name])) { // it just started, so a list without it is a failed read
             ABHelper::backupLog("Docker's container list could not be read after '$name' started, so a container using its network may be left without one: restart those from the Docker tab.", ABHelper::LOGLEVEL_WARN);
-            return;
+            $all = []; // the held ones still start
         }
-        foreach (self::runningOn($name, $all) as $ct) {
-            if (in_array($ct['Name'], $skip, true)) {
-                continue;
-            }
-            if (!empty($ct['Paused'])) {
+        foreach (self::inStartOrder($waiting + self::runningOn($name, $all)) as $ct) {
+            if (isset($waiting[$ct['Name']])) {
+                ABHelper::setCurrentContainerName($ct); // its lines go under its own name
+                ABHelper::startContainer($ct);
+                ABHelper::setCurrentContainerName(['Name' => $name, 'isGroup' => false]);
+            } elseif (!empty($ct['Paused'])) {
                 ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', which just restarted, so restart '{$ct['Name']}' after unpausing it" . self::andThen($ct['Name'], $all) . '.', ABHelper::LOGLEVEL_WARN);
-                continue;
-            }
-            if (self::restart($ct['Name'], $name, !$chained)) {
+            } elseif (self::restart($ct['Name'], $name, !$chained)) {
                 self::restartDependents($ct['Name'], [], true); // Docker allows a chain: one on this one's network stays on the old one
             }
         }
@@ -119,19 +111,23 @@ class ABNetDeps {
         return array_values(array_unique(array_merge($held, array_keys(array_filter($all, fn($ct) => self::networkMode($ct) === $network && ABHelper::isStoppedByRun($ct['Name']))))));
     }
 
-    /** The running (or paused) containers on $name's network, in the run's start order */
+    /** The running (or paused) containers on $name's network */
     private static function runningOn(string $name, array $all): array {
-        $on = array_filter($all, fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
-        return $on ? array_column(ABHelper::sortContainers(array_values($on), self::startOrder(), false, false, array_keys($on)), null, 'Name') : [];
+        return array_filter($all, fn($ct) => self::networkMode($ct) === $name && !empty($ct['Running']));
     }
 
-    /** The run's start order with each group's members in the group's place, for sortContainers */
+    /** $byName in the run's start order; the ones outside the run after them, in their own order */
+    private static function inStartOrder(array $byName): array {
+        return array_replace(array_intersect_key(array_flip(self::startOrder()), $byName), $byName);
+    }
+
+    /** The run's containers in the order it starts them, skipped ones in their place: sorted and grouped as backup.php and resolveContainer do */
     private static function startOrder(): array {
-        global $abSettings;
+        global $dockerContainers, $abSettings;
         $order = [];
-        foreach ($abSettings->containerOrder as $entry) {
-            $group = str_starts_with((string)$entry, '__grp__') ? substr($entry, strlen('__grp__')) : null;
-            $order = array_merge($order, $group === null ? [$entry] : (array)($abSettings->containerGroupOrder[$group] ?? []));
+        foreach (ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder, false, false) as $ct) {
+            $members = $ct['isGroup'] ? ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$ct['Name']] ?? [], false, false, $abSettings->getContainerGroups($ct['Name'])) : [$ct];
+            $order   = array_merge($order, array_column($members, 'Name'));
         }
         return $order;
     }
@@ -142,7 +138,7 @@ class ABNetDeps {
         for ($next = [$name]; $next;) {
             $on = [];
             foreach ($next as $network) {
-                $on = array_merge($on, array_keys(self::runningOn($network, $all)));
+                $on = array_merge($on, array_keys(self::inStartOrder(self::runningOn($network, $all))));
             }
             $found = array_merge($found, $on); // a container has one network mode, so this is a tree
             $next  = $on;
