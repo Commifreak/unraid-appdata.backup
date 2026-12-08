@@ -17,7 +17,8 @@ class ABNetDeps {
     /** Before $container's start: null to start it now, true when it waits for its network container, false when that one did not start and Docker does not list it running */
     public static function holdStart(array $container): ?bool {
         $all     = self::containers();
-        $network = self::networkMode($all[$container['Name']] ?? self::atRunStart($container['Name']));
+        $now     = $all[$container['Name']] ?? ['NetworkMode' => 'container:???'];
+        $network = self::networkMode(($now['NetworkMode'] ?? '') === 'container:???' ? self::atRunStart($container['Name']) : $now); // ??? also when Unraid's docker inspect of it failed
         if ($network === null || !ABHelper::isStoppedByRun($network)) {
             return null;
         }
@@ -178,10 +179,10 @@ class ABNetDeps {
         return empty($all[$network]['Running']) ? "'$network', whose network it uses, is not running." : null;
     }
 
-    /** $name as Docker listed it when the run began, for a list read now that lacks it: the read failed, or Docker removed it since */
+    /** $name as Docker listed it when the run began, for a list read now that lacks it or shows container:??? for it */
     private static function atRunStart(string $name): array {
         global $dockerContainers;
-        ABHelper::backupLog("'$name' is not in Docker's container list now: its network mode is taken from the list read when the run began.", ABHelper::LOGLEVEL_DEBUG);
+        ABHelper::backupLog("Docker's container list now lacks '$name' or cannot name its network container: its network mode is taken from the list read when the run began.", ABHelper::LOGLEVEL_DEBUG);
         return array_column($dockerContainers ?: [], null, 'Name')[$name] ?? [];
     }
 
@@ -192,7 +193,7 @@ class ABNetDeps {
         return array_column($dockerClient->getDockerContainers() ?: [], null, 'Name');
     }
 
-    /** The container named by $ct's container network mode; null for another mode, or when Docker no longer has that container (Unraid shows container:???) */
+    /** The container named by $ct's container network mode; null for another mode, or when Unraid cannot name that container (container:???: gone, or its docker inspect failed) */
     private static function networkMode(array $ct): ?string {
         $mode = (string)($ct['NetworkMode'] ?? '');
         return str_starts_with($mode, 'container:') && $mode !== 'container:???' ? substr($mode, strlen('container:')) : null;
