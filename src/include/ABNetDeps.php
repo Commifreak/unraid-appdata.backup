@@ -51,6 +51,7 @@ class ABNetDeps {
 
     /** In the run's start order: starts $waiting, held for $name, and restarts the running containers on $name's network, which just restarted, each restart followed by the ones on its network */
     private static function restartDependents(string $name, array $waiting = [], bool $chained = false): void {
+        global $dockerClient;
         $all = self::containers();
         if (!isset($all[$name])) { // it just started, so a list without it is a failed read
             ABHelper::backupLog("Docker's container list could not be read after '$name' started, so a container using its network may be left without one: restart those from the Docker tab.", ABHelper::LOGLEVEL_WARN);
@@ -61,7 +62,12 @@ class ABNetDeps {
                 ABHelper::setCurrentContainerName($ct); // its lines go under its own name
                 ABHelper::startContainer($ct);
                 ABHelper::setCurrentContainerName(['Name' => $name, 'isGroup' => false]);
-            } elseif (!empty($ct['Paused'])) {
+                continue;
+            }
+            $now = $dockerClient->getContainerDetails($ct['Name'])['State'] ?? $ct; // earlier restarts and delays take time; the list's answer if this read fails
+            if (empty($now['Running'])) {
+                ABHelper::backupLog("Not restarting '{$ct['Name']}': it stopped after the container list was read.", ABHelper::LOGLEVEL_DEBUG);
+            } elseif (!empty($now['Paused'])) {
                 ABHelper::backupLog("'{$ct['Name']}' is paused. It uses the network of '$name', which just restarted, so restart '{$ct['Name']}' after unpausing it" . self::andThen($ct['Name'], $all) . '.', ABHelper::LOGLEVEL_WARN);
             } elseif (self::restart($ct['Name'], $name, !$chained)) {
                 self::restartDependents($ct['Name'], [], true); // Docker allows a chain: one on this one's network stays on the old one
@@ -124,6 +130,9 @@ class ABNetDeps {
     /** The run's containers in the order it starts them, skipped ones in their place: sorted and grouped as backup.php and resolveContainer do */
     private static function startOrder(): array {
         global $dockerContainers, $abSettings;
+        if (!$abSettings) {
+            return []; // restore.php: no run settings, so Docker's list order stands
+        }
         $order = [];
         foreach (ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder, false, false) as $ct) {
             $members = $ct['isGroup'] ? ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$ct['Name']] ?? [], false, false, $abSettings->getContainerGroups($ct['Name'])) : [$ct];
