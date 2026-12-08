@@ -1069,6 +1069,7 @@ class ABHelper {
         $before      = $dockerClient->getContainerDetails($name);
         $imageBefore = $before['Image'] ?? null;
         $idBefore    = $before['Id'] ?? null;
+        $statuses    = self::updateStatuses();
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
@@ -1102,11 +1103,30 @@ class ABHelper {
                 return;
             }
         }
-        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter);
+        // update_container records the status under its template's image name, which the recreated container carries
+        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, self::pulledUpToDate($after['Config']['Image'] ?? null, $statuses));
+    }
+
+    /** Unraid's update status of the image the update pulled; a true counts only when this update changed the image's entry, as a pull that fails before it begins writes nothing (webgui#2816) */
+    private static function pulledUpToDate($imageName, $statusesBefore) {
+        $upToDate = $imageName !== null ? (new \DockerUpdate())->getUpdateStatus($imageName) : null;
+        $key      = $imageName !== null ? \DockerUtil::ensureImageTag($imageName) : null;
+        $after    = self::updateStatuses();
+        // a true counts only with its entry in both reads: a read while Unraid rewrites the file comes back empty
+        $changed  = $key !== null && isset($statusesBefore[$key], $after[$key]) && $after[$key] !== $statusesBefore[$key];
+        self::backupLog("Unraid's update status of '" . ($imageName ?? 'unreadable') . "' after the update: " . var_export($upToDate, true) . ", changed during it: " . ($changed ? 'yes' : 'no'), self::LOGLEVEL_DEBUG);
+        // an unchanged true is not this pull's: another container's pull of the same image may have written it
+        return $upToDate === true && !$changed ? null : $upToDate;
+    }
+
+    /** Unraid's stored update status of every image, by image name with its tag */
+    private static function updateStatuses() {
+        global $dockerManPaths;
+        return \DockerUtil::loadJSON($dockerManPaths['update-status'] ?? '');
     }
 
     /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
-    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter) {
+    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, $upToDate) {
         global $abSettings;
         if ($untouched) {
             self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
@@ -1121,7 +1141,7 @@ class ABHelper {
             return;
         }
         if ($imageBefore === $imageAfter) {
-            self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
+            self::reportSameImage($name, $upToDate);
             return;
         }
         self::backupLog("'$name' updated.");
@@ -1129,6 +1149,19 @@ class ABHelper {
         if ($abSettings->updateLogWanted == 'yes') {
             self::notify("Appdata Backup", "Container '$name' updated!", "Container '$name' was successfully updated during this backup run!");
         }
+    }
+
+    /** Same image after the update: update_container marks the image up to date only when its pull reports a digest */
+    private static function reportSameImage($name, $upToDate) {
+        if ($upToDate === true) {
+            self::backupLog("'$name' had no newer image: the registry's image for its tag is the one it already runs, so it was recreated from the same image.");
+            return;
+        }
+        if ($upToDate === false) {
+            self::backupLog("Updating '$name' may have failed: it still runs the same image and Unraid still lists an update for it. Either the pull failed before it began (is the registry reachable?) or the registry published a newer image during the update.", self::LOGLEVEL_ERR);
+            return;
+        }
+        self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
     }
 
     /** Starts containers and group members in start order; false if an abort was requested */
