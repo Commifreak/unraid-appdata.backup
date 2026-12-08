@@ -8,7 +8,7 @@ class ABNetDeps {
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
 
-    /** Network containers whose start failed in this pass, as name => true */
+    /** Containers that will not start in this pass: their start failed, or the one whose network they use did not start; as name => true */
     private static array $notStarted = [];
 
     /** Containers a failed network container's error already named, as name => true */
@@ -39,13 +39,12 @@ class ABNetDeps {
 
     /** After $name's start: starts the containers waiting for it and restarts the running ones, left on its old network; when it did not start, reports both */
     public static function afterStart(string $name, bool $started): void {
-        $waiting = self::$waiting[$name] ?? [];
-        unset(self::$waiting[$name]);
         if (!$started) {
-            self::$notStarted[$name] = true;
-            self::reportNetworkDown($name, array_keys($waiting));
+            self::reportNetworkDown($name);
             return;
         }
+        $waiting = self::$waiting[$name] ?? [];
+        unset(self::$waiting[$name]);
         foreach ($waiting as $container) {
             ABHelper::setCurrentContainerName($container); // its lines go under its own name
             ABHelper::startContainer($container);
@@ -77,14 +76,27 @@ class ABNetDeps {
         }
     }
 
-    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running */
-    private static function reportNetworkDown(string $name, array $waiting): void {
+    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those */
+    private static function reportNetworkDown(string $name): void {
         $all  = self::containers();
-        $down = array_values(array_unique(array_merge($waiting, array_keys(array_filter($all, fn($ct) => self::networkMode($ct) === $name && ABHelper::isStoppedByRun($ct['Name']))))));
-        $up   = self::chain($name, $all);
-        $said = [];
+        $down = [];
+        for ($next = [$name]; $next;) {
+            $on = [];
+            foreach ($next as $network) {
+                self::$notStarted[$network] = true; // one reached later is not held for it
+                $on = array_merge($on, self::stoppedOn($network, $all));
+            }
+            $down = array_merge($down, $on);
+            $next = $on;
+        }
+        $later = array_merge(...array_map(fn($ct) => self::chain($ct, $all), $down));
+        $up    = self::chain($name, $all);
+        $said  = [];
         if ($down) {
             $said[] = 'Not started: ' . self::names($down) . '.';
+        }
+        if ($later) {
+            $said[] = 'Once those run, restart these in this order: ' . self::names($later) . '.';
         }
         if ($up) {
             $said[] = "Restart these once '$name' runs, in this order: " . self::names($up) . '.';
@@ -97,6 +109,13 @@ class ABNetDeps {
         }
         self::$reported += array_fill_keys($down, true);
         ABHelper::backupLog("'$name' did not start, so the containers that use its network have none. " . implode(' ', $said), ABHelper::LOGLEVEL_ERR);
+    }
+
+    /** The containers on $network's network that wait for it or that the run stopped, no longer held: none can start while it is down */
+    private static function stoppedOn(string $network, array $all): array {
+        $held = array_keys(self::$waiting[$network] ?? []);
+        unset(self::$waiting[$network]);
+        return array_values(array_unique(array_merge($held, array_keys(array_filter($all, fn($ct) => self::networkMode($ct) === $network && ABHelper::isStoppedByRun($ct['Name']))))));
     }
 
     /** The running (or paused) containers on $name's network */
