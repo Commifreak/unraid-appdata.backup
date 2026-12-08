@@ -1089,7 +1089,7 @@ class ABHelper {
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
-            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
+            exec(ABSettings::DOCKER_SCRIPTS . '/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
             self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
 
             // update_container removes and recreates the container, so a missing one means the recreate failed.
@@ -1121,6 +1121,7 @@ class ABHelper {
         }
         // update_container records the status under its template's image name, which the recreated container carries
         self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, self::pulledUpToDate($after['Config']['Image'] ?? null, $statuses));
+        ABNetDeps::updated($name, $before, $after);
     }
 
     /** Unraid's update status of the image the update pulled; a true counts only when this update changed the image's entry, as a pull that fails before it begins writes nothing (webgui#2816) */
