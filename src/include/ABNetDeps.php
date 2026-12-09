@@ -19,7 +19,7 @@ class ABNetDeps {
     /** Containers a failed network container's error already named, as name => true */
     private static array $reported = [];
 
-    /** Containers reportNetworkDown already reported, as name => true: a second report (a failed start after the update removed it) adds nothing */
+    /** Containers reportNetworkDown already reported, as name => the verb it said: only a rebuild after a restart is said again */
     private static array $downSaid = [];
 
     /** Containers this run recreated or tried to (update or rebuild), as old Id (or its first 12 characters) => name: stale() asks Docker whether that Id is gone */
@@ -99,11 +99,11 @@ class ABNetDeps {
             ABHelper::backupLog("Docker could not be read after the update of '$name', so the running containers on its network were not checked: if one cannot reach anything, rebuild it from the Docker tab.", ABHelper::LOGLEVEL_WARN);
             return;
         }
-        if ($running && (!$all || self::runningOn($name, $all))) { // a failed read: restartDependents says so
-            self::waitDelay($name); // as the run's own start does before the next
+        if ($running && (!$all || self::chain($name, $all, true))) { // a failed read: restartDependents says so
+            self::waitDelay($name); // as the run's own start does before the next, the ones the run stopped included
             self::restartDependents($name);
-        } elseif (!$running && !empty($before['State']['Running'])) { // it ran, so no later start of the run reports the ones on its network
-            self::reportNetworkDown($name, 'rebuild', 'did not start again after its update');
+        } elseif (!$running && (!empty($before['State']['Running']) || isset(self::$downSaid[$name]))) { // no later start of the run reports the ones on its network
+            self::reportNetworkDown($name, 'rebuild', 'is not running after its update recreated it');
         }
     }
 
@@ -159,17 +159,17 @@ class ABNetDeps {
 
     /** One error for every container $name's failed start (or, as $what says, its removal) leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those; $verb: what those need once it runs, a rebuild when this run recreated it (or failed to rebuild it), else a restart */
     private static function reportNetworkDown(string $name, ?string $verb = null, string $what = 'did not start'): void {
-        if (isset(self::$downSaid[$name])) {
-            return;
-        }
-        self::$downSaid[$name] = true;
         $verb ??= in_array($name, self::$recreated, true) ? 'rebuild' : 'restart';
+        if (in_array(self::$downSaid[$name] ?? null, ['rebuild', $verb], true)) {
+            return; // a failed start after the update removed it, say: nothing new
+        }
+        self::$downSaid[$name] = $verb;
         $all  = self::containers();
         $down = [];
         for ($next = [$name]; $next;) {
             $on = [];
             foreach ($next as $network) {
-                self::$notStarted[$network] ??= $network === $name ? $what : 'did not start'; // one reached later is not held for it
+                self::$notStarted[$network] = $network === $name ? $what : (self::$notStarted[$network] ?? 'did not start'); // one reached later is not held for it
                 $on = array_merge($on, self::stoppedOn($network, $all));
             }
             $down = array_merge($down, $on);
@@ -271,9 +271,9 @@ class ABNetDeps {
 
     /** $name as Docker listed it when the run began, for a list read now that lacks it or shows container:??? for it */
     private static function atRunStart(string $name): array {
-        global $dockerContainers;
+        global $allContainers;
         ABHelper::backupLog("Docker's container list now lacks '$name' or cannot name its network container: its network mode is taken from the list read when the run began.", ABHelper::LOGLEVEL_DEBUG);
-        return array_column($dockerContainers ?: [], null, 'Name')[$name] ?? [];
+        return array_column($allContainers ?: [], null, 'Name')[$name] ?? [];
     }
 
     /** Docker's containers as Unraid lists them now, by name */
@@ -483,7 +483,7 @@ class ABNetDeps {
         global $dockerClient;
         $now  = self::inspect($name);
         $repo = (string)$xml->Repository;
-        if (preg_match('/--pull(?:=|\s+)[\'"]?always/', (string)$xml->ExtraParams)) {
+        if (preg_match('/--pull(?:=|\s+)always/', str_replace(['\\', '"', "'"], '', (string)$xml->ExtraParams))) { // quotes and escapes do not change what Docker reads
             return false; // Docker pulls before it creates: a newer image would run
         }
         if (str_contains($repo, '@')) { // a digest names one image for good: the same one when it made the container
