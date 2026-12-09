@@ -19,6 +19,9 @@ class ABNetDeps {
     /** Containers a failed network container's error already named, as name => true */
     private static array $reported = [];
 
+    /** Containers reportNetworkDown already reported, as name => true: a second report (a failed start after the update removed it) adds nothing */
+    private static array $downSaid = [];
+
     /** Containers this run recreated or tried to (update or rebuild), as old Id (or its first 12 characters) => name: stale() asks Docker whether that Id is gone */
     private static array $recreated = [];
 
@@ -36,22 +39,22 @@ class ABNetDeps {
         if ($network === null) {
             return null;
         }
-        if (!ABHelper::isStoppedByRun($network)) {
+        $outside = isset(self::$notStarted[$network]) && !empty($all[$network]['Running']); // started outside the run after its failed start
+        if (!ABHelper::isStoppedByRun($network) || $outside) {
             $stale = self::stale($name, $network);
             if ($stale === null) {
                 self::unsure($name, $network); // its start shows Docker's answer
             }
             if (!$stale || self::rebuild($name, $network, false)) {
+                if ($outside) {
+                    ABHelper::backupLog("Starting '$name': '$network', whose network it uses, did not start in this run but runs now.");
+                }
                 return null;
             }
             self::reportNetworkDown($name, 'rebuild');
             return false;
         }
         if (isset(self::$notStarted[$network])) {
-            if (!empty($all[$network]['Running'])) { // started outside the run after its failed start
-                ABHelper::backupLog("Starting '{$container['Name']}': '$network', whose network it uses, did not start in this run but runs now.");
-                return null;
-            }
             if (!isset(self::$reported[$container['Name']])) {
                 ABHelper::backupLog("'{$container['Name']}' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
                 self::reportNetworkDown($container['Name']); // as for a failed start: the ones on its network are not held for it
@@ -67,6 +70,7 @@ class ABNetDeps {
     public static function forgetFailures(): void {
         self::$notStarted = [];
         self::$reported   = [];
+        self::$downSaid   = [];
     }
 
     /** After $name's start: starts the containers waiting for it and restarts (or rebuilds) the running ones, left on its old network; when it did not start, reports both */
@@ -82,9 +86,8 @@ class ABNetDeps {
 
     /** After the run's update of $name ($before/$after: Docker's inspect): a new Id leaves the containers on its network on the old one; rebuilt now if it runs again (it ran before), else after its start */
     public static function updated(string $name, ?array $before, ?array $after): void {
-        global $dockerContainers;
         $all = self::containers();
-        $old = $before['Id'] ?? array_column($dockerContainers ?: [], 'Id', 'Name')[$name] ?? null; // Unraid's list holds the first 12 characters
+        $old = self::idBefore($name, $before);
         $id  = $after['Id'] ?? $all[$name]['Id'] ?? null; // its inspect failed: the list's
         if ($old === null || ($id !== null && (str_starts_with($id, $old) || str_starts_with($old, $id)))) {
             return; // untouched
@@ -99,6 +102,25 @@ class ABNetDeps {
             self::waitDelay($name); // as the run's own start does before the next
             self::restartDependents($name);
         }
+    }
+
+    /** After the run's update of $name removed it and did not create it again: the containers on its network are left on its old Id */
+    public static function removed(string $name, ?array $before): void {
+        global $dockerContainers;
+        if (!array_filter($dockerContainers ?: [], fn($ct) => self::target((string)($ct['NetworkMode'] ?? '')) !== null)) {
+            return; // none used another's network when the run began; a list now empty would read as a failed one
+        }
+        $old = self::idBefore($name, $before);
+        if ($old !== null) {
+            self::$recreated[$old] = $name; // once it is back, only a rebuild moves them onto its new Id
+        }
+        self::reportNetworkDown($name, 'rebuild', 'was removed by its update and not created again');
+    }
+
+    /** $name's Id before the run's update: Docker's inspect, else Unraid's list read when the run began (its first 12 characters) */
+    private static function idBefore(string $name, ?array $before): ?string {
+        global $dockerContainers;
+        return $before['Id'] ?? array_column($dockerContainers ?: [], 'Id', 'Name')[$name] ?? null;
     }
 
     /** In the run's start order: starts $waiting, held for $name, and restarts the running containers on $name's network, which just restarted (rebuilds them if this run recreated it), each followed by the ones on its network */
@@ -132,8 +154,12 @@ class ABNetDeps {
         }
     }
 
-    /** One error for every container $name's failed start leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those; $verb: what those need once it runs, a rebuild when this run recreated it (or failed to rebuild it), else a restart */
-    private static function reportNetworkDown(string $name, ?string $verb = null): void {
+    /** One error for every container $name's failed start (or, as $what says, its removal) leaves without a network: stopped by the run (held now or reached later) and running, and the ones behind those; $verb: what those need once it runs, a rebuild when this run recreated it (or failed to rebuild it), else a restart */
+    private static function reportNetworkDown(string $name, ?string $verb = null, string $what = 'did not start'): void {
+        if (isset(self::$downSaid[$name])) {
+            return;
+        }
+        self::$downSaid[$name] = true;
         $verb ??= in_array($name, self::$recreated, true) ? 'rebuild' : 'restart';
         $all  = self::containers();
         $down = [];
@@ -168,7 +194,7 @@ class ABNetDeps {
             return;
         }
         self::$reported += array_fill_keys($down, true);
-        ABHelper::backupLog("'$name' did not start, so the containers that use its network have none. " . implode(' ', $said), ABHelper::LOGLEVEL_ERR);
+        ABHelper::backupLog("'$name' $what, so the containers that use its network have none. " . implode(' ', $said), ABHelper::LOGLEVEL_ERR);
     }
 
     /** The containers on $network's network that wait for it or that the run stopped, no longer held: none can start while it is down */
@@ -438,25 +464,26 @@ class ABNetDeps {
         if ($xml === false) {
             return null;
         }
-        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField((string)$xml->Network)) ?? '';
+        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField($xml)) ?? '';
     }
 
-    /** The Network field with a container name in the case this Unraid passes to Docker (6.12 lowercases it, 7.0 keeps it); '' when the field holds a capital and the version is unread */
-    private static function networkField(string $field): string {
+    /** The Network field (or the older Networking/Mode, when it is empty) as Unraid 7.0 and later read it, which pass a container: value to Docker as written; '' on 6.12 and when the version is unread */
+    private static function networkField(\SimpleXMLElement $xml): string {
         global $unraidVersion;
-        if (strtolower($field) === $field) {
-            return $field;
-        }
         $version = $unraidVersion['version'] ?? '';
-        if ($version === '') {
-            return '';
+        if ($version === '' || version_compare($version, '7.0.0', '<')) {
+            return ''; // 6.12's xmlToVar passes a value that names no Docker network, container: too, as none
         }
-        return version_compare($version, '7.0.0', '<') ? strtolower($field) : $field;
+        $field = (string)$xml->Network;
+        if ($field === '' && isset($xml->Networking->Mode)) { // as xmlToVar: templates that omit <Network> keep the older element
+            $field = (string)$xml->Networking->Mode;
+        }
+        return $field;
     }
 
     /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, only inside a value, or after an option that may take it as its value) */
     private static function extraNetwork(string $extra): ?string {
-        if (!preg_match('/--net(?:work)?(?:=|\s|$)/', $extra)) { // Unraid before 7.3 finds --net= anywhere, inside quotes too, and then leaves out the Network field
+        if (!preg_match('/--net(?:work)?(?:=|\s|$)/', $extra)) { // Unraid before 7.2.6 finds --net= anywhere, inside quotes too, and then leaves out the Network field
             return null;
         }
         preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value

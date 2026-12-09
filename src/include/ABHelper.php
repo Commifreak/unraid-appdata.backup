@@ -1102,6 +1102,7 @@ class ABHelper {
             $after = $dockerClient->getContainerDetails($name);
             if (self::isGone($after)) {
                 self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+                ABNetDeps::removed($name, $before); // in snapshot mode it already ran, so no later start reports the ones on its network
                 return;
             }
 
