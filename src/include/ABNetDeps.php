@@ -228,7 +228,7 @@ class ABNetDeps {
         return $order;
     }
 
-    /** The running containers on $name's network (and, with $stopped, the ones the run stopped), each followed by the ones on its network: the order restartDependents restarts them in */
+    /** The running containers on $name's network (and, with $stopped, the ones the run stopped), each followed by the ones on its network, in the run's start order at each level */
     private static function chain(string $name, array $all, bool $stopped = false): array {
         $on    = $stopped ? array_filter($all, fn($ct) => self::networkMode($ct) === $name && (!empty($ct['Running']) || ABHelper::isStoppedByRun($ct['Name']))) : self::runningOn($name, $all);
         $found = [];
@@ -478,8 +478,12 @@ class ABNetDeps {
     /** Whether the image $xml names is the one $name runs now: false too when Docker could not be read or has no image by that name */
     private static function sameImage(string $name, \SimpleXMLElement $xml): bool {
         global $dockerClient;
-        $now = self::inspect($name);
-        $id  = $dockerClient->getImageID((string)$xml->Repository); // as rebuild_container reads it: the first 12 characters
+        $now  = self::inspect($name);
+        $repo = (string)$xml->Repository;
+        if (str_contains($repo, '@')) { // a digest names one image for good: the same one when it made the container
+            return is_array($now) && ($now['Config']['Image'] ?? null) === $repo;
+        }
+        $id = $dockerClient->getImageID($repo); // as rebuild_container reads it: the first 12 characters
         return is_array($now) && !empty($id) && str_starts_with(str_replace('sha256:', '', (string)($now['Image'] ?? '')), $id);
     }
 
