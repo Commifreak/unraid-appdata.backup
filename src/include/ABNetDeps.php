@@ -423,7 +423,7 @@ class ABNetDeps {
             return $target === false && !$run; // held: the run's own start shows Docker's answer
         }
         if ($wants !== $network) { // the script could recreate it on another network, and start it there if it is in autostart
-            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. Check its Network Type and Extra Parameters on the Docker tab: edit '$dependent' and apply" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. " . self::networkAdvice($dependent, $network) . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
         return $target;
@@ -469,9 +469,7 @@ class ABNetDeps {
 
     /** The Network field (or the older Networking/Mode, when it is empty) as Unraid 7.0 and later read it, which pass a container: value to Docker as written; '' on 6.12 and when the version is unread */
     private static function networkField(\SimpleXMLElement $xml): string {
-        global $unraidVersion;
-        $version = $unraidVersion['version'] ?? '';
-        if ($version === '' || version_compare($version, '7.0.0', '<')) {
+        if (!self::fieldCounts()) {
             return ''; // 6.12's xmlToVar passes a value that names no Docker network, container: too, as none
         }
         $field = (string)$xml->Network;
@@ -479,6 +477,20 @@ class ABNetDeps {
             $field = (string)$xml->Networking->Mode;
         }
         return $field;
+    }
+
+    /** True when this Unraid (7.0 and later) passes a container: Network field to Docker; false on 6.12 and when the version is unread */
+    private static function fieldCounts(): bool {
+        global $unraidVersion;
+        $version = $unraidVersion['version'] ?? '';
+        return $version !== '' && version_compare($version, '7.0.0', '>=');
+    }
+
+    /** How to put $dependent on $network's network in its template, in the terms of this Unraid's edit page */
+    private static function networkAdvice(string $dependent, string $network): string {
+        return self::fieldCounts()
+            ? "On the Docker tab, edit '$dependent': set Network Type to Container and Container Network to '$network', remove any --net or --network from its Extra Parameters, and apply"
+            : "On the Docker tab, edit '$dependent': put --net=container:$network in its Extra Parameters, with no other --net or --network there, and apply";
     }
 
     /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, only inside a value, or after an option that may take it as its value) */
