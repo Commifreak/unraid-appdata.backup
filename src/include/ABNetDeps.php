@@ -104,7 +104,7 @@ class ABNetDeps {
         global $dockerClient;
         $all = self::containers();
         if (!isset($all[$name])) { // it just started, so a list without it is a failed read
-            $fix = in_array($name, self::$recreated, true) ? "on its old one: rebuild those from the Docker tab (one Unraid has no template for: recreate it the way it was made)" : 'without one: restart those from the Docker tab';
+            $fix = in_array($name, self::$recreated, true) ? "on its old one: rebuild those from the Docker tab (one with no usable Unraid template: recreate it the way it was made)" : 'without one: restart those from the Docker tab';
             ABHelper::backupLog("Docker's container list could not be read after '$name' started, so a container using its network may be left $fix.", ABHelper::LOGLEVEL_WARN);
             $all = []; // the held ones still start
         }
@@ -394,8 +394,8 @@ class ABNetDeps {
             ABHelper::backupLog("Did not rebuild '$dependent': $why", $target === null ? ABHelper::LOGLEVEL_ERR : ABHelper::LOGLEVEL_WARN);
             return $target === false && !$run; // held: the run's own start shows Docker's answer
         }
-        if ($wants !== $network) { // the script would recreate it there, and start it if it is in autostart
-            ABHelper::backupLog("Did not rebuild '$dependent': its Unraid template does not put it on the network of '$network', which it uses now. Set its network on the Docker tab (edit '$dependent')" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+        if ($wants !== $network) { // the script could recreate it on another network, and start it there if it is in autostart
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. Check its network on the Docker tab: edit '$dependent' and apply" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
         return $target;
@@ -422,7 +422,7 @@ class ABNetDeps {
 
     /** What moves $name onto its network container's new Id: Unraid's rebuild from its template, else whatever made it */
     private static function rebuildHow(string $name): string {
-        return self::templateNetwork($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as Unraid has no template for it";
+        return self::templateNetwork($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as it has no usable Unraid template";
     }
 
     /** The container whose network the Unraid template that made $name puts it on (Extra Parameters' --net first, as xmlToCommand), '' for none; null when no such template made it (Unraid 7 ties one only to the dockerman label xmlToCommand sets); false when Docker's inspect of $name failed or found none */
@@ -436,8 +436,17 @@ class ABNetDeps {
         if ($xml === false) {
             return null;
         }
-        $mode = preg_match('/(?:^|\s)--net(?:work)?(?:=|\s+)[\'"]?([^\s\'"]+)/', (string)$xml->ExtraParams, $m) ? $m[1] : (string)$xml->Network;
-        return self::target($mode) ?? '';
+        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? (string)$xml->Network) ?? '';
+    }
+
+    /** The network Extra Parameters set, when one plain --net= or --network= does (Unraid then leaves out the Network field); null for none; '' when the run cannot tell (quoted, spaced, or more than one) */
+    private static function extraNetwork(string $extra): ?string {
+        preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value
+        $flags = preg_grep('/^--net(?:work)?(?:=|$)/', $words[0]);
+        if (!$flags) {
+            return null;
+        }
+        return count($flags) === 1 && preg_match('/^--net(?:work)?=([^\s\'"\\\\]+)$/', reset($flags), $m) ? $m[1] : '';
     }
 
     /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
