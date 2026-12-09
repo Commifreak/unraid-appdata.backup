@@ -106,9 +106,9 @@ class ABNetDeps {
 
     /** After the run's update of $name removed it and did not create it again: the containers on its network are left on its old Id */
     public static function removed(string $name, ?array $before): void {
-        global $dockerContainers;
-        if (!array_filter($dockerContainers ?: [], fn($ct) => self::target((string)($ct['NetworkMode'] ?? '')) !== null)) {
-            return; // none used another's network when the run began; a list now empty would read as a failed one
+        global $allContainers;
+        if (!array_filter($allContainers ?: [], fn($ct) => self::target((string)($ct['NetworkMode'] ?? '')) !== null)) {
+            return; // none, in or out of the schedule, used another's network when the run began; a list now empty would read as a failed one
         }
         $old = self::idBefore($name, $before);
         if ($old !== null) {
@@ -173,7 +173,7 @@ class ABNetDeps {
             $next = $on;
         }
         $later = array_merge(...array_map(fn($ct) => self::chain($ct, $all), $down));
-        $up    = self::chain($name, $all);
+        $up    = array_values(array_diff(self::chain($name, $all, true), $down, $later)); // a stopped one behind a running one starts on it, and needs the same once it is fixed
         if ($verb === 'rebuild') { // each rebuild gives its container a new Id: the ones not started need one too, before the ones behind them
             [$up, $later] = [array_merge($down, $later, $up), []];
         }
@@ -228,11 +228,12 @@ class ABNetDeps {
         return $order;
     }
 
-    /** The running containers on $name's network, each followed by the ones on its network: the order restartDependents restarts them in */
-    private static function chain(string $name, array $all): array {
+    /** The running containers on $name's network (and, with $stopped, the ones the run stopped), each followed by the ones on its network: the order restartDependents restarts them in */
+    private static function chain(string $name, array $all, bool $stopped = false): array {
+        $on    = $stopped ? array_filter($all, fn($ct) => self::networkMode($ct) === $name && (!empty($ct['Running']) || ABHelper::isStoppedByRun($ct['Name']))) : self::runningOn($name, $all);
         $found = [];
-        foreach (array_keys(self::inStartOrder(self::runningOn($name, $all))) as $on) {
-            $found = array_merge($found, [$on], self::chain($on, $all)); // a container has one network mode, so this is a tree
+        foreach (array_keys(self::inStartOrder($on)) as $dep) {
+            $found = array_merge($found, [$dep], self::chain($dep, $all, $stopped)); // a container has one network mode, so this is a tree
         }
         return $found;
     }
@@ -380,7 +381,7 @@ class ABNetDeps {
             return $target;
         }
         $old = $dockerClient->getContainerDetails($dependent)['Id'] ?? $all[$dependent]['Id'] ?? null; // Unraid's list holds the first 12 characters
-        exec(escapeshellarg(self::REBUILD) . ' ' . escapeshellarg($dependent) . ' 2>&1', $output, $exit);
+        exec(escapeshellarg(self::REBUILD) . ' ' . escapeshellarg($dependent) . ' 2>&1', $output, $exit); // it always starts the new one (docker run -d): one the run stopped starts again at its turn
         ABHelper::backupLog(ABHelper::dump("rebuild_container $dependent: $exit, output", $output), ABHelper::LOGLEVEL_DEBUG);
         $dockerClient->flushCaches();
         if ($old !== null) {
@@ -406,7 +407,8 @@ class ABNetDeps {
 
     /** Before rebuild() runs the script: $network's container as Docker's inspect shows it now; when $dependent cannot be rebuilt, what rebuild() returns, after the log line ($fix, $advice, $behind: rebuild()'s) */
     private static function ready(string $dependent, string $network, bool $run, string $fix, string $advice, array $behind): array|bool {
-        $wants = self::templateNetwork($dependent);
+        $xml   = self::template($dependent);
+        $wants = $xml instanceof \SimpleXMLElement ? self::network($xml) : $xml;
         if ($wants === null) { // rebuild_container would not recreate it the way it was made
             ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
@@ -424,6 +426,10 @@ class ABNetDeps {
         }
         if ($wants !== $network) { // the script could recreate it on another network, and start it there if it is in autostart
             ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. " . self::networkAdvice($dependent, $network) . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            return false;
+        }
+        if (!self::sameImage($dependent, $xml)) { // the script runs the template's image name: a newer pull of it, or none (Docker pulls it), would update it
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that the image its Unraid template names, '" . (string)$xml->Repository . "', is the one it runs now, and a rebuild would run that image. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
         return $target;
@@ -450,21 +456,31 @@ class ABNetDeps {
 
     /** What moves $name onto its network container's new Id: Unraid's rebuild from its template, else whatever made it */
     private static function rebuildHow(string $name): string {
-        return self::templateNetwork($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as it has no usable Unraid template";
+        return self::template($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as it has no usable Unraid template";
     }
 
-    /** The container whose network the Unraid template that made $name puts it on (Extra Parameters' --net first, as xmlToCommand), '' for none; null when no such template made it (Unraid 7 ties one only to the dockerman label xmlToCommand sets); false when Docker's inspect of $name failed or found none */
-    private static function templateNetwork(string $name): string|false|null {
+    /** The Unraid template rebuild_container would read for $name (Unraid 7 ties one only to the dockerman label xmlToCommand sets); null when it has none, or the one Unraid finds names another; false when Docker could not be read */
+    private static function template(string $name): \SimpleXMLElement|false|null {
         $ct = self::inspect($name);
         if (!is_array($ct)) {
             return false;
         }
         $file = ($ct['Config']['Labels']['net.unraid.docker.managed'] ?? null) === 'dockerman' ? (new \DockerTemplates())->getUserTemplate($name) : false;
         $xml  = $file ? @simplexml_load_file($file) : false;
-        if ($xml === false) {
-            return null;
-        }
+        return $xml !== false && (string)$xml->Name === $name ? $xml : null; // getUserTemplate matches with ==, so '01' can find the one of '001'
+    }
+
+    /** The container whose network $xml puts its container on (Extra Parameters' --net first, as xmlToCommand), '' for none */
+    private static function network(\SimpleXMLElement $xml): string {
         return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField($xml)) ?? '';
+    }
+
+    /** Whether the image $xml names is the one $name runs now: false too when Docker could not be read or has no image by that name */
+    private static function sameImage(string $name, \SimpleXMLElement $xml): bool {
+        global $dockerClient;
+        $now = self::inspect($name);
+        $id  = $dockerClient->getImageID((string)$xml->Repository); // as rebuild_container reads it: the first 12 characters
+        return is_array($now) && !empty($id) && str_starts_with(str_replace('sha256:', '', (string)($now['Image'] ?? '')), $id);
     }
 
     /** The Network field (or the older Networking/Mode, when it is empty) as Unraid 7.0 and later read it, which pass a container: value to Docker as written; '' on 6.12 and when the version is unread */
