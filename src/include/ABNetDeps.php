@@ -13,7 +13,7 @@ class ABNetDeps {
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
 
-    /** Containers that will not start in this pass: their start failed, or the one whose network they use did not start; as name => true */
+    /** Containers that will not start in this pass: their start failed, their update left them stopped or removed, or the one whose network they use did not start; as name => what happened */
     private static array $notStarted = [];
 
     /** Containers a failed network container's error already named, as name => true */
@@ -39,7 +39,15 @@ class ABNetDeps {
         if ($network === null) {
             return null;
         }
-        $outside = isset(self::$notStarted[$network]) && !empty($all[$network]['Running']); // started outside the run after its failed start
+        $down    = self::$notStarted[$network] ?? null;
+        $outside = $down !== null && !empty($all[$network]['Running']); // started outside the run after the run reported it down
+        if ($down !== null && !$outside) { // stopped by the run or not: the run already said it is down
+            if (!isset(self::$reported[$name])) {
+                ABHelper::backupLog("'$name' was not started: '$network', whose network it uses, $down.", ABHelper::LOGLEVEL_ERR);
+                self::reportNetworkDown($name); // as for a failed start: the ones on its network are not held for it
+            }
+            return false;
+        }
         if (!ABHelper::isStoppedByRun($network) || $outside) {
             $stale = self::stale($name, $network);
             if ($stale === null) {
@@ -52,13 +60,6 @@ class ABNetDeps {
                 return null;
             }
             self::reportNetworkDown($name, 'rebuild');
-            return false;
-        }
-        if (isset(self::$notStarted[$network])) {
-            if (!isset(self::$reported[$container['Name']])) {
-                ABHelper::backupLog("'{$container['Name']}' was not started: '$network', whose network it uses, did not start.", ABHelper::LOGLEVEL_ERR);
-                self::reportNetworkDown($container['Name']); // as for a failed start: the ones on its network are not held for it
-            }
             return false;
         }
         ABHelper::backupLog("Starting '{$container['Name']}' after '$network', whose network it uses.");
@@ -101,6 +102,8 @@ class ABNetDeps {
         if ($running && (!$all || self::runningOn($name, $all))) { // a failed read: restartDependents says so
             self::waitDelay($name); // as the run's own start does before the next
             self::restartDependents($name);
+        } elseif (!$running && !empty($before['State']['Running'])) { // it ran, so no later start of the run reports the ones on its network
+            self::reportNetworkDown($name, 'rebuild', 'did not start again after its update');
         }
     }
 
@@ -166,7 +169,7 @@ class ABNetDeps {
         for ($next = [$name]; $next;) {
             $on = [];
             foreach ($next as $network) {
-                self::$notStarted[$network] = true; // one reached later is not held for it
+                self::$notStarted[$network] ??= $network === $name ? $what : 'did not start'; // one reached later is not held for it
                 $on = array_merge($on, self::stoppedOn($network, $all));
             }
             $down = array_merge($down, $on);
@@ -429,7 +432,7 @@ class ABNetDeps {
             return false;
         }
         if (!self::sameImage($dependent, $xml)) { // the script runs the template's image name: a newer pull of it, or none (Docker pulls it), would update it
-            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that the image its Unraid template names, '" . (string)$xml->Repository . "', is the one it runs now, and a rebuild would run that image. $fix", ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that a rebuild from its Unraid template (image '" . (string)$xml->Repository . "') would run the image it runs now. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
         return $target;
@@ -475,15 +478,18 @@ class ABNetDeps {
         return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField($xml)) ?? '';
     }
 
-    /** Whether the image $xml names is the one $name runs now: false too when Docker could not be read or has no image by that name */
+    /** Whether a rebuild from $xml runs the image $name runs now: false too when Docker could not be read, has no image by that name, or would pull first */
     private static function sameImage(string $name, \SimpleXMLElement $xml): bool {
         global $dockerClient;
         $now  = self::inspect($name);
         $repo = (string)$xml->Repository;
+        if (preg_match('/--pull(?:=|\s+)[\'"]?always/', (string)$xml->ExtraParams)) {
+            return false; // Docker pulls before it creates: a newer image would run
+        }
         if (str_contains($repo, '@')) { // a digest names one image for good: the same one when it made the container
             return is_array($now) && ($now['Config']['Image'] ?? null) === $repo;
         }
-        $id = $dockerClient->getImageID($repo); // as rebuild_container reads it: the first 12 characters
+        $id = $dockerClient->getImageID(preg_match('~:[^/]*$~', $repo) ? $repo : "$repo:latest"); // Docker's implicit tag: getImageID adds none after a registry's port
         return is_array($now) && !empty($id) && str_starts_with(str_replace('sha256:', '', (string)($now['Image'] ?? '')), $id);
     }
 
