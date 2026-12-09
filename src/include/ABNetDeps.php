@@ -347,7 +347,7 @@ class ABNetDeps {
         $then   = $behind ? ', then ' . self::names($behind) : '';
         $how    = self::rebuildHow($dependent);
         $fix    = "It uses the network of '$network', which this run recreated, so $how$then.";
-        $target = self::ready($dependent, $network, $run, $fix, "$how$then");
+        $target = self::ready($dependent, $network, $run, $fix, "$how$then", $behind);
         if (!is_array($target)) {
             return $target;
         }
@@ -369,16 +369,17 @@ class ABNetDeps {
         }
         $id = self::target((string)($now['HostConfig']['NetworkMode'] ?? ''));
         if ($id !== $target['Id']) { // the script reports nothing, only the result shows
-            ABHelper::backupLog($id === null || self::recreatedFrom($id) !== null ? "Could not rebuild '$dependent'. $fix" : "Rebuilt '$dependent' from its Unraid template, but the template puts it on the network of another container than '$network': set its network on the Docker tab (edit '$dependent')" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
         ABHelper::backupLog("Rebuilt '$dependent' from its Unraid template: this run recreated '$network', whose network it used."); // the template sets its network, as for the Docker tab's rebuild
         return self::matchState($dependent, $run, $now, $behind);
     }
 
-    /** Before rebuild() runs the script: $network's container as Docker's inspect shows it now; when $dependent cannot be rebuilt, what rebuild() returns, after the log line ($fix, $advice: rebuild()'s) */
-    private static function ready(string $dependent, string $network, bool $run, string $fix, string $advice): array|bool {
-        if (!self::hasTemplate($dependent)) { // rebuild_container would do nothing
+    /** Before rebuild() runs the script: $network's container as Docker's inspect shows it now; when $dependent cannot be rebuilt, what rebuild() returns, after the log line ($fix, $advice, $behind: rebuild()'s) */
+    private static function ready(string $dependent, string $network, bool $run, string $fix, string $advice, array $behind): array|bool {
+        $wants = self::templateNetwork($dependent);
+        if ($wants === null) { // rebuild_container would not recreate it the way it was made
             ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
@@ -387,11 +388,15 @@ class ABNetDeps {
             self::$noScriptSaid = true;
             return false;
         }
-        $target = self::inspect($network); // the script removes $dependent first: on a missing network container it is not created again
+        $target = $wants === false ? false : self::inspect($network); // the script removes $dependent first: on a missing network container it is not created again
         if (!is_array($target)) {
-            $why = $target === null ? "'$network', whose network it uses, no longer exists. Once '$network' is back, $advice." : "Docker could not be read to check '$network', whose network it uses. If '$dependent' cannot start or reach anything, $advice.";
+            $why = $target === null ? "'$network', whose network it uses, no longer exists. Once '$network' is back, $advice." : "Docker could not be read to check it against '$network', whose network it uses. If '$dependent' cannot start or reach anything, $advice.";
             ABHelper::backupLog("Did not rebuild '$dependent': $why", $target === null ? ABHelper::LOGLEVEL_ERR : ABHelper::LOGLEVEL_WARN);
             return $target === false && !$run; // held: the run's own start shows Docker's answer
+        }
+        if ($wants !== $network) { // the script would recreate it there, and start it if it is in autostart
+            ABHelper::backupLog("Did not rebuild '$dependent': its Unraid template does not put it on the network of '$network', which it uses now. Set its network on the Docker tab (edit '$dependent')" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            return false;
         }
         return $target;
     }
@@ -417,12 +422,22 @@ class ABNetDeps {
 
     /** What moves $name onto its network container's new Id: Unraid's rebuild from its template, else whatever made it */
     private static function rebuildHow(string $name): string {
-        return self::hasTemplate($name) ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as Unraid has no template for it";
+        return self::templateNetwork($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as Unraid has no template for it";
     }
 
-    /** True when Unraid has a user template for $name, which rebuild_container and the Docker tab's rebuild need */
-    private static function hasTemplate(string $name): bool {
-        return (bool)(new \DockerTemplates())->getUserTemplate($name);
+    /** The container whose network the Unraid template that made $name puts it on (Extra Parameters' --net first, as xmlToCommand), '' for none; null when no such template made it (Unraid 7 ties one only to the dockerman label xmlToCommand sets); false when Docker's inspect of $name failed or found none */
+    private static function templateNetwork(string $name): string|false|null {
+        $ct = self::inspect($name);
+        if (!is_array($ct)) {
+            return false;
+        }
+        $file = ($ct['Config']['Labels']['net.unraid.docker.managed'] ?? null) === 'dockerman' ? (new \DockerTemplates())->getUserTemplate($name) : false;
+        $xml  = $file ? @simplexml_load_file($file) : false;
+        if ($xml === false) {
+            return null;
+        }
+        $mode = preg_match('/(?:^|\s)--net(?:work)?(?:=|\s+)[\'"]?([^\s\'"]+)/', (string)$xml->ExtraParams, $m) ? $m[1] : (string)$xml->Network;
+        return self::target($mode) ?? '';
     }
 
     /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
