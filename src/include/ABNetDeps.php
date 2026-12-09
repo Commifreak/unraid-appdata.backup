@@ -85,7 +85,7 @@ class ABNetDeps {
         self::restartDependents($name, $waiting);
     }
 
-    /** After the run's update of $name ($before/$after: Docker's inspect): a new Id leaves the containers on its network on the old one; rebuilt now if it runs again (it ran before), else after its start */
+    /** After the run's update of $name ($before/$after: Docker's inspect): a new Id leaves the containers on its network on the old one. Running again: the running ones are rebuilt now. Stopped: after its start, or, when no start of the run is to come (it ran before, or its start already failed), an error says to rebuild them */
     public static function updated(string $name, ?array $before, ?array $after): void {
         $all = self::containers();
         $old = self::idBefore($name, $before);
