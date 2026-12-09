@@ -395,7 +395,7 @@ class ABNetDeps {
             return $target === false && !$run; // held: the run's own start shows Docker's answer
         }
         if ($wants !== $network) { // the script could recreate it on another network, and start it there if it is in autostart
-            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. Check its network on the Docker tab: edit '$dependent' and apply" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. Check its Network Type and Extra Parameters on the Docker tab: edit '$dependent' and apply" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
         return $target;
@@ -436,16 +436,29 @@ class ABNetDeps {
         if ($xml === false) {
             return null;
         }
-        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? (string)$xml->Network) ?? '';
+        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField((string)$xml->Network)) ?? '';
     }
 
-    /** The network Extra Parameters set, when one plain --net= or --network= does (Unraid then leaves out the Network field); null for none; '' when the run cannot tell (quoted, spaced, or more than one) */
+    /** The Network field with a container name in the case this Unraid passes to Docker (6.12 lowercases it, 7.0 keeps it); '' when the field holds a capital and the version is unread */
+    private static function networkField(string $field): string {
+        global $unraidVersion;
+        if (strtolower($field) === $field) {
+            return $field;
+        }
+        $version = $unraidVersion['version'] ?? '';
+        if ($version === '') {
+            return '';
+        }
+        return version_compare($version, '7.0.0', '<') ? strtolower($field) : $field;
+    }
+
+    /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, or only inside a value) */
     private static function extraNetwork(string $extra): ?string {
-        preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value
-        $flags = preg_grep('/^--net(?:work)?(?:=|$)/', $words[0]);
-        if (!$flags) {
+        if (!preg_match('/--net(?:work)?(?:=|\s|$)/', $extra)) { // Unraid before 7.3 finds --net= anywhere, inside quotes too, and then leaves out the Network field
             return null;
         }
+        preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value
+        $flags = preg_grep('/^--net(?:work)?(?:=|$)/', $words[0]);
         return count($flags) === 1 && preg_match('/^--net(?:work)?=([^\s\'"\\\\]+)$/', reset($flags), $m) ? $m[1] : '';
     }
 
