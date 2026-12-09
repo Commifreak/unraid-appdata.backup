@@ -489,8 +489,8 @@ class ABNetDeps {
     /** How to put $dependent on $network's network in its template, in the terms of this Unraid's edit page */
     private static function networkAdvice(string $dependent, string $network): string {
         return self::fieldCounts()
-            ? "On the Docker tab, edit '$dependent': set Network Type to Container and Container Network to '$network', remove any --net or --network from its Extra Parameters, and apply"
-            : "On the Docker tab, edit '$dependent': put --net=container:$network in its Extra Parameters, with no other --net or --network there, and apply";
+            ? "To keep it on that network, edit '$dependent' on the Docker tab: set Network Type to Container and Container Network to '$network', remove any --net or --network from its Extra Parameters, and apply"
+            : "To keep it on that network, edit '$dependent' on the Docker tab: put --net=container:$network in its Extra Parameters, with no other --net or --network there, and apply";
     }
 
     /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, only inside a value, or after an option that may take it as its value) */
