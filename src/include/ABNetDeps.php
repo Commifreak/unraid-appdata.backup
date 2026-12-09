@@ -7,6 +7,8 @@ class ABNetDeps {
 
     /** Unraid's script that recreates a container from its template (6.12.4 and later) */
     private const REBUILD = ABSettings::DOCKER_SCRIPTS . '/rebuild_container';
+    /** docker run's on/off switches (29.9 --help): any other option written without = takes the next word as its value */
+    private const SWITCHES = ['--detach', '--help', '--init', '--interactive', '--no-healthcheck', '--oom-kill-disable', '--privileged', '--publish-all', '--quiet', '--read-only', '--rm', '--sig-proxy', '--tty', '--use-api-socket'];
 
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
@@ -452,14 +454,27 @@ class ABNetDeps {
         return version_compare($version, '7.0.0', '<') ? strtolower($field) : $field;
     }
 
-    /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, or only inside a value) */
+    /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, only inside a value, or after an option that may take it as its value) */
     private static function extraNetwork(string $extra): ?string {
         if (!preg_match('/--net(?:work)?(?:=|\s|$)/', $extra)) { // Unraid before 7.3 finds --net= anywhere, inside quotes too, and then leaves out the Network field
             return null;
         }
         preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value
         $flags = preg_grep('/^--net(?:work)?(?:=|$)/', $words[0]);
-        return count($flags) === 1 && preg_match('/^--net(?:work)?=([^\s\'"\\\\]+)$/', reset($flags), $m) ? $m[1] : '';
+        $at    = count($flags) === 1 ? array_key_first($flags) : null;
+        if ($at === null || self::takesNext($words[0][$at - 1] ?? '')) { // --env --net=x: Docker reads the flag as --env's value
+            return '';
+        }
+        return preg_match('/^--net(?:work)?=([^\s\'"\\\\]+)$/', $flags[$at], $m) ? $m[1] : '';
+    }
+
+    /** Whether Docker reads the word after $word as its value: an option written without = that is not one of SWITCHES (or a cluster of their short forms) */
+    private static function takesNext(string $word): bool {
+        $word = str_replace(['\'', '"', '\\'], '', $word); // quotes and escapes do not change which option Docker reads
+        if (!str_starts_with($word, '-') || str_contains($word, '=')) {
+            return false;
+        }
+        return str_starts_with($word, '--') ? !in_array($word, self::SWITCHES, true) : !preg_match('/^-[diPqt]+$/', $word);
     }
 
     /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
