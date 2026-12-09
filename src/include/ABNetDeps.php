@@ -5,6 +5,9 @@ namespace unraid\plugins\AppdataBackup;
 /** Containers that use another container's network (Docker's container mode) lose it when that container stops: start them after it, restart the running ones, rebuild them when the run recreates it */
 class ABNetDeps {
 
+    /** Unraid's script that recreates a container from its template (6.12.4 and later) */
+    private const REBUILD = ABSettings::DOCKER_SCRIPTS . '/rebuild_container';
+
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
 
@@ -143,6 +146,9 @@ class ABNetDeps {
         }
         $later = array_merge(...array_map(fn($ct) => self::chain($ct, $all), $down));
         $up    = self::chain($name, $all);
+        if ($verb === 'rebuild') { // each rebuild gives its container a new Id: the ones not started need one too, before the ones behind them
+            [$up, $later] = [array_merge($down, $later, $up), []];
+        }
         $said  = [];
         if ($down) {
             $said[] = 'Not started: ' . self::names($down) . '.';
@@ -207,6 +213,11 @@ class ABNetDeps {
     private static function andThen(string $name, array $all): string {
         $chain = self::chain($name, $all);
         return $chain ? ', then ' . self::names($chain) : '';
+    }
+
+    /** ", then rebuild 'a', 'b'$where" for the containers behind a rebuilt one; '' when there are none */
+    private static function thenRebuild(array $behind, string $where = ''): string {
+        return $behind ? ', then rebuild ' . self::names($behind) . $where : '';
     }
 
     private static function names(array $names): string {
@@ -331,23 +342,17 @@ class ABNetDeps {
     /** Recreates $dependent from its template onto $network's new container with Unraid's rebuild_container, as the Docker tab's rebuild does; $run: it ran before (see matchState) */
     private static function rebuild(string $dependent, string $network, bool $run): bool {
         global $dockerClient;
-        $script = ABSettings::DOCKER_SCRIPTS . '/rebuild_container';
         $all    = self::containers();
         $behind = self::chain($dependent, $all); // read first: once a rebuild fails, nothing points at it any more
         $then   = $behind ? ', then ' . self::names($behind) : '';
         $how    = self::rebuildHow($dependent);
         $fix    = "It uses the network of '$network', which this run recreated, so $how$then.";
-        if (!self::hasTemplate($dependent)) { // rebuild_container would do nothing
-            ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
-            return false;
-        }
-        if (!file_exists($script)) {
-            ABHelper::backupLog("Could not rebuild '$dependent': this Unraid has no rebuild_container script (6.12.4 and later have it). $fix", self::$noScriptSaid ? ABHelper::LOGLEVEL_INFO : ABHelper::LOGLEVEL_ERR);
-            self::$noScriptSaid = true;
-            return false;
+        $target = self::ready($dependent, $network, $run, $fix, "$how$then");
+        if (!is_array($target)) {
+            return $target;
         }
         $old = $dockerClient->getContainerDetails($dependent)['Id'] ?? $all[$dependent]['Id'] ?? null; // Unraid's list holds the first 12 characters
-        exec(escapeshellarg($script) . ' ' . escapeshellarg($dependent) . ' 2>&1', $output, $exit);
+        exec(escapeshellarg(self::REBUILD) . ' ' . escapeshellarg($dependent) . ' 2>&1', $output, $exit);
         ABHelper::backupLog(ABHelper::dump("rebuild_container $dependent: $exit, output", $output), ABHelper::LOGLEVEL_DEBUG);
         $dockerClient->flushCaches();
         if ($old !== null) {
@@ -355,20 +360,40 @@ class ABNetDeps {
         }
         $now = self::inspect($dependent);
         if ($now === null) {
-            ABHelper::backupLog("Rebuilding '$dependent' removed it and could not create it again: add it on the Docker tab (Add Container, then '$dependent' under User templates)" . ($behind ? ', then rebuild ' . self::names($behind) . ' from there' : '') . '.', ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Rebuilding '$dependent' removed it and could not create it again: add it on the Docker tab (Add Container, then '$dependent' under User templates)" . self::thenRebuild($behind, ' from there') . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
-        if ($now === false) {
-            ABHelper::backupLog("Could not check whether rebuilding '$dependent' worked, as Docker could not be read: if it is stopped or cannot connect, $how$then.", ABHelper::LOGLEVEL_WARN);
+        if ($now === false) { // one that ran before may be left stopped by the script: only an error is sent under "Errors only"
+            ABHelper::backupLog("Could not check whether rebuilding '$dependent' worked, as Docker could not be read: if it is stopped, start it from the Docker tab; if it cannot connect, $how$then.", $run ? ABHelper::LOGLEVEL_ERR : ABHelper::LOGLEVEL_WARN);
             return !$run; // held: the run's own start shows Docker's answer
         }
         $id = self::target((string)($now['HostConfig']['NetworkMode'] ?? ''));
-        if ($id === null || self::recreatedFrom($id) !== null) { // on no container's network, or still on the old Id: the script reports nothing, only the result shows
-            ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
+        if ($id !== $target['Id']) { // the script reports nothing, only the result shows
+            ABHelper::backupLog($id === null || self::recreatedFrom($id) !== null ? "Could not rebuild '$dependent'. $fix" : "Rebuilt '$dependent' from its Unraid template, but the template puts it on the network of another container than '$network': set its network on the Docker tab (edit '$dependent')" . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
         ABHelper::backupLog("Rebuilt '$dependent' from its Unraid template: this run recreated '$network', whose network it used."); // the template sets its network, as for the Docker tab's rebuild
         return self::matchState($dependent, $run, $now, $behind);
+    }
+
+    /** Before rebuild() runs the script: $network's container as Docker's inspect shows it now; when $dependent cannot be rebuilt, what rebuild() returns, after the log line ($fix, $advice: rebuild()'s) */
+    private static function ready(string $dependent, string $network, bool $run, string $fix, string $advice): array|bool {
+        if (!self::hasTemplate($dependent)) { // rebuild_container would do nothing
+            ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
+            return false;
+        }
+        if (!file_exists(self::REBUILD)) {
+            ABHelper::backupLog("Could not rebuild '$dependent': this Unraid has no rebuild_container script (6.12.4 and later have it). $fix", self::$noScriptSaid ? ABHelper::LOGLEVEL_INFO : ABHelper::LOGLEVEL_ERR);
+            self::$noScriptSaid = true;
+            return false;
+        }
+        $target = self::inspect($network); // the script removes $dependent first: on a missing network container it is not created again
+        if (!is_array($target)) {
+            $why = $target === null ? "'$network', whose network it uses, no longer exists. Once '$network' is back, $advice." : "Docker could not be read to check '$network', whose network it uses. If '$dependent' cannot start or reach anything, $advice.";
+            ABHelper::backupLog("Did not rebuild '$dependent': $why", $target === null ? ABHelper::LOGLEVEL_ERR : ABHelper::LOGLEVEL_WARN);
+            return $target === false && !$run; // held: the run's own start shows Docker's answer
+        }
+        return $target;
     }
 
     /** After $dependent's rebuild ($now: Docker's inspect): started if it ran before ($run) and the script left it stopped (not in autostart), else stopped, if the script started it, for the run's own start; false when that start failed, so $behind, on its old Id, is not rebuilt yet */
@@ -377,7 +402,7 @@ class ABNetDeps {
         if ($run !== !empty($now['State']['Running'])) {
             $code = $run ? $dockerClient->startContainer($dependent) : $dockerClient->stopContainer($dependent); // stopped: the run's start would find it running
             if ($code !== true && $run) {
-                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab' . ($behind ? ', then rebuild ' . self::names($behind) : '') . '.', ABHelper::LOGLEVEL_ERR);
+                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab' . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
                 return false;
             }
             if ($code !== true) {
