@@ -401,10 +401,10 @@ class ABHelper {
         foreach ($autostart as $autostartLine) {
             $line = explode(" ", trim($autostartLine));
             if ($line[0] == $name && isset($line[1])) {
-                if (is_numeric($line[1])) {
+                if (is_numeric($line[1]) && $line[1] >= 0) { // the Docker tab saves -1 as typed; sleep(-1) throws
                     return (int)$line[1];
                 }
-                self::backupLog("Ignoring non-numeric autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
+                self::backupLog("Ignoring non-numeric or negative autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
                 return 0;
             }
         }
