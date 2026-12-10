@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.03b1">
-        <!ENTITY sha256    "e96714501c2c3c1a9f1a8d670b247f5d3d26d1d6e2822901ad731a8862cecb1f">
+        <!ENTITY version   "2026.12.10b1">
+        <!ENTITY sha256    "06996dcf0430626f1feb70d1eb83df88e48f33f20cd5b786f311468fd38fa737">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,13 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.10b1
+- ➕ Containers on another container's network (such as a VPN) now start after it, and running ones restart when it restarts, so they keep their network after a backup
+- ➕ When the backup updates a network container, the containers on its network are rebuilt from their Unraid template onto the new one
+- ➕ New Stopped-container script: runs while a container is stopped, right after its stop and before its snapshot (Settings and Extra schedule tabs)
+- 🩹 Fix an update that found no newer image being reported as failed. Thanks to vit-ka
+- 🩹 Fix an autostart wait of -1 on the Docker tab ending the run with containers left stopped
+- 🔧 The Pre-container script help now says it runs before the container is stopped
 ###2026.12.03b1
 - 🩹 Fix a post-backup update failing when the registry refuses the pull: it is retried up to 3 times. Thanks to sephirothx
 - 🩹 Fix an Abort during a post-backup update with "Stop all" going on to back up further containers
