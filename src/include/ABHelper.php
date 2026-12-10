@@ -272,7 +272,7 @@ class ABHelper {
             }
             self::backupLog("No stopping needed for {$container['Name']}: $state");
         }
-        if (!$container['Paused']) { // the fresh state: a pre-backup or pre-container script may have stopped it
+        if (!$container['Paused'] && !self::abortRequested()) { // the fresh state: a pre-backup or pre-container script may have stopped it; Abort is the caller's to handle
             self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
         }
         return true;
