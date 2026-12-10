@@ -816,10 +816,10 @@ HTML;
     </dl>
 
     <blockquote class='inline_help'>
-        <p>Runs the selected script for each container right after it is stopped, while it is down: before its snapshot with
-            <b>Use snapshots</b>, and also for a container set to stop/start only. Not for one that keeps running
-            (<b>Skip stopping of container?</b>) or is paused. Sent arguments: <code>stopped-container</code>,
-            <code>container name</code></p>
+        <p>Runs the selected script for each container while it is down: right after the run stops it, or when its turn comes
+            if it was not running. With <b>Use snapshots</b>, it runs before the snapshot. It also runs for a container set to
+            stop/start only. Not for one that keeps running (<b>Skip stopping of container?</b>) or is paused. Its exit code
+            cannot skip the container. Sent arguments: <code>stopped-container</code>, <code>container name</code></p>
     </blockquote>
 
     <dl data-ab-flash-off>

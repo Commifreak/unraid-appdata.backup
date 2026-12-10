@@ -219,7 +219,7 @@ class ABHelper {
     }
 
     /**
-     * Stops a container
+     * Stops a container, then runs the stopped-container script once it is down
      * @param $container array
      * @return bool false if it is not backed up; it then decides whether it gets started again
      */
@@ -272,6 +272,9 @@ class ABHelper {
             }
             self::backupLog("No stopping needed for {$container['Name']}: $state");
         }
+        if (!$container['Paused']) { // the fresh state: a pre-backup or pre-container script may have stopped it
+            self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
+        }
         return true;
     }
 
@@ -310,14 +313,6 @@ class ABHelper {
     /** True while $name is stopped by this run and not started again */
     public static function isStoppedByRun(string $name): bool {
         return isset(self::$stoppedByRun[$name]);
-    }
-
-    /** After $container's stop: the stopped-container script, when it is down now (the run stopped it, or it was stopped before the run), not one left running or paused */
-    private static function stoppedScript(array $container): void {
-        global $abSettings;
-        if (self::isStoppedByRun($container['Name']) || (empty($container['Running']) && empty($container['Paused']))) {
-            self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
-        }
     }
 
     /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
@@ -1292,7 +1287,6 @@ class ABHelper {
                             self::setCurrentContainerName($container, true);
                             continue;
                         }
-                        self::stoppedScript($container); // before any snapshot; Abort is checked before the next stop and after this loop
                         $queued++;
                         if ($abSettings->snapshotMode == 'yes') {
                             $plans[$container['Name']] = self::backupPlan($container);
@@ -1426,7 +1420,6 @@ class ABHelper {
                         self::setCurrentContainerName($container, true);
                         continue;
                     }
-                    self::stoppedScript($container);
 
                     if (self::abortRequested()) {
                         return false;

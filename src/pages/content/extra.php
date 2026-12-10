@@ -224,7 +224,7 @@ foreach ($extraAll as $container) {
     <dd><input style="width: 500px;" type='text' class='ftAttach' id="extraStoppedContainerScript" name="extraStoppedContainerScript"
                value="<?= htmlspecialchars($abSettings->extraStoppedContainerScript) ?>" data-pickroot="/mnt/"/></dd>
 </dl>
-<blockquote class='inline_help'><p>Runs right after each container is stopped, while it is down: before its snapshot, and also for a container set to stop/start only. Not for one that keeps running or is paused. Sent arguments: <code>stopped-container</code>, <code>container name</code></p></blockquote>
+<blockquote class='inline_help'><p>Runs for each container while it is down: right after the run stops it, or when its turn comes if it was not running; before its snapshot, and also for a container set to stop/start only. Not for one that keeps running or is paused. Its exit code cannot skip the container. Sent arguments: <code>stopped-container</code>, <code>container name</code></p></blockquote>
 <dl>
     <dt>Post-container-backup script</dt>
     <dd><input style="width: 500px;" type='text' class='ftAttach' id="extraPostContainerBackupScript" name="extraPostContainerBackupScript"
