@@ -24,7 +24,7 @@ class ABSettings {
     /** The settings the Extra schedule tab saves; the Settings tab's form keeps them (see storeForm) */
     const EXTRA_FIELDS = ['extraFrequency', 'extraFrequencyWeekday', 'extraFrequencyDayOfMonth', 'extraFrequencyHour', 'extraFrequencyMinute', 'extraFrequencyCustom', 'extraContainers', 'extraContainerOrder', 'extraContainerSettings', 'extraDestination', 'extraRetentionMode', 'extraDeleteBackupsOlderThan', 'extraKeepMinBackups',
         'extraKeepDaily', 'extraKeepWeekly', 'extraKeepMonthly', 'extraKeepYearly', 'extraBackupMethod', 'extraSnapshotMode', 'extraCompression', 'extraCompressionCpuLimit', 'extraFlashBackup', 'extraFlashBackupCopy', 'extraBackupVMMeta', 'extraNotification', 'extraSuccessLogWanted', 'extraUpdateLogWanted',
-        'extraScripts', 'extraPreRunScript', 'extraPreBackupScript', 'extraPreContainerBackupScript', 'extraPostContainerBackupScript', 'extraPostBackupScript', 'extraPostRunScript', 'extraIncludeFiles', 'extraGlobalExclusionsOwn', 'extraGlobalExclusions',
+        'extraScripts', 'extraPreRunScript', 'extraPreBackupScript', 'extraPreContainerBackupScript', 'extraStoppedContainerScript', 'extraPostContainerBackupScript', 'extraPostBackupScript', 'extraPostRunScript', 'extraIncludeFiles', 'extraGlobalExclusionsOwn', 'extraGlobalExclusions',
         'extraDefaultUpdateContainer', 'extraDefaultDontStop', 'extraDefaultVerifyBackup', 'extraDefaultIgnoreBackupErrors'];
 
     /** Run-wide settings the Extra schedule tab can set for itself: main => extra, where the extra value '' means the Settings tab's */
@@ -36,8 +36,8 @@ class ABSettings {
     /** Run-wide extras the extra schedule makes only with its own Yes, so a frequent run stays on its containers: main => extra */
     const EXTRA_OWN_YES = ['flashBackup' => 'extraFlashBackup', 'backupVMMeta' => 'extraBackupVMMeta'];
 
-    /** The six script hooks, which the extra schedule replaces together (extraScripts = own; an empty one means no script) */
-    const SCRIPTS = ['preRunScript', 'preBackupScript', 'preContainerBackupScript', 'postContainerBackupScript', 'postBackupScript', 'postRunScript'];
+    /** The seven script hooks, which the extra schedule replaces together (extraScripts = own; an empty one means no script) */
+    const SCRIPTS = ['preRunScript', 'preBackupScript', 'preContainerBackupScript', 'stoppedContainerScript', 'postContainerBackupScript', 'postBackupScript', 'postRunScript'];
 
     /** The extra schedule's own container defaults: setting => field ('' = the Settings tab's per-container value, then its default) */
     const EXTRA_DEFAULTS = ['updateContainer' => 'extraDefaultUpdateContainer', 'dontStop' => 'extraDefaultDontStop', 'verifyBackup' => 'extraDefaultVerifyBackup', 'ignoreBackupErrors' => 'extraDefaultIgnoreBackupErrors'];
@@ -148,6 +148,7 @@ class ABSettings {
     public string $extraPreRunScript = '';
     public string $extraPreBackupScript = '';
     public string $extraPreContainerBackupScript = '';
+    public string $extraStoppedContainerScript = '';
     public string $extraPostContainerBackupScript = '';
     public string $extraPostBackupScript = '';
     public string $extraPostRunScript = '';
@@ -178,6 +179,7 @@ class ABSettings {
     public string $postBackupScript = '';
     public string $postRunScript = '';
     public string $preContainerBackupScript = '';
+    public string $stoppedContainerScript = '';
     public string $postContainerBackupScript = '';
     public array $includeFiles = [];
     public array $globalExclusions = [];
@@ -815,7 +817,7 @@ class ABSettings {
             $settings[$labels[$mainKey]] = ($run->$mainKey === 'yes' ? 'Yes' : 'No') . ' (own)';
         }
         $settings['Flash copy']       = $run->flashBackup === 'yes' ? ($run->flashBackupCopy ?: 'none') : '-';
-        $hooks                        = array_combine(self::SCRIPTS, ['Pre-run', 'Pre-backup', 'Pre-container', 'Post-container', 'Post-backup', 'Post-run']);
+        $hooks                        = array_combine(self::SCRIPTS, ['Pre-run', 'Pre-backup', 'Pre-container', 'Stopped-container', 'Post-container', 'Post-backup', 'Post-run']);
         $settings['Scripts']          = (implode(', ', array_filter(array_map(fn($script) => $run->$script ? "{$hooks[$script]}: {$run->$script}" : '', self::SCRIPTS))) ?: 'none') . $source($this->extraScripts === 'own');
         $settings['Extra files']      = implode(', ', $run->includeFiles) ?: 'none';
         $settings['Global exclusions'] = (implode(', ', $run->globalExclusions) ?: 'none') . $source($this->extraGlobalExclusionsOwn === 'yes');

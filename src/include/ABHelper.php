@@ -219,7 +219,7 @@ class ABHelper {
     }
 
     /**
-     * Stops a container
+     * Stops a container, then runs the stopped-container script once it is down, unless Abort was clicked
      * @param $container array
      * @return bool false if it is not backed up; it then decides whether it gets started again
      */
@@ -271,6 +271,9 @@ class ABHelper {
                 $state = "Paused!";
             }
             self::backupLog("No stopping needed for {$container['Name']}: $state");
+        }
+        if (!$container['Paused'] && !self::abortRequested()) { // the fresh state: a pre-backup or pre-container script may have stopped it; Abort is the caller's to handle
+            self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
         }
         return true;
     }
