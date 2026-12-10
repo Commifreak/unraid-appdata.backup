@@ -79,6 +79,9 @@ class ABSettings {
     /** The backup type a fresh install gets, and the one a schedule copying a Flash only Settings tab backs its containers up with */
     const DEFAULT_BACKUP_METHOD = 'oneAfterTheOther';
 
+    /** Unraid's Docker scripts: update_container, and rebuild_container from 6.12.4 */
+    const DOCKER_SCRIPTS = '/usr/local/emhttp/plugins/dynamix.docker.manager/scripts';
+
     /** 'stopAll', 'oneAfterTheOther', or 'flashOnly' (no container is stopped or backed up, see flashOnly()); other saved text is named (backupMethod()) */
     public string $backupMethod = self::DEFAULT_BACKUP_METHOD;
     public string $snapshotMode = 'no';

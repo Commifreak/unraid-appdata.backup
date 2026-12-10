@@ -312,6 +312,11 @@ class ABHelper {
         return isset(self::$stoppedByRun[$name]);
     }
 
+    /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
+    public static function isGone($details): bool {
+        return str_starts_with((string)($details['message'] ?? ''), 'No such container');
+    }
+
     /**
      * Starts a container
      * @param $container array
@@ -349,7 +354,7 @@ class ABHelper {
                 }
 
                 $missing = str_contains($dockerStartCode, "No such container");
-                if ($missing && !$dockerClient->doesContainerExist($container['Name'])) { // an older Docker may say it of the network container
+                if ($missing && self::isGone($dockerClient->getContainerDetails($container['Name']))) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
                     ABNetDeps::afterStart($container['Name'], false);
                     return true;
@@ -396,10 +401,10 @@ class ABHelper {
         foreach ($autostart as $autostartLine) {
             $line = explode(" ", trim($autostartLine));
             if ($line[0] == $name && isset($line[1])) {
-                if (is_numeric($line[1])) {
+                if (is_numeric($line[1]) && $line[1] >= 0) { // the Docker tab saves -1 as typed; sleep(-1) throws
                     return (int)$line[1];
                 }
-                self::backupLog("Ignoring non-numeric autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
+                self::backupLog("Ignoring non-numeric or negative autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
                 return 0;
             }
         }
@@ -1089,19 +1094,20 @@ class ABHelper {
 
         for ($attempt = 1; ; $attempt++) {
             $output = $resultcode = null;
-            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
+            exec(ABSettings::DOCKER_SCRIPTS . '/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
             self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
 
-            // update_container removes and recreates the container, so a missing one means the recreate failed.
+            // update_container removes and recreates the container, so Docker's 404 means the recreate failed.
             $dockerClient->flushCaches();
-            if (!$dockerClient->doesContainerExist($name)) {
+            $after = $dockerClient->getContainerDetails($name);
+            if (self::isGone($after)) {
                 self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
+                ABNetDeps::removed($name, $before); // in snapshot mode it already ran, so no later start reports the ones on its network
                 return;
             }
 
             // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
             // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
-            $after      = $dockerClient->getContainerDetails($name);
             $imageAfter = $after['Image'] ?? null;
             $idAfter    = $after['Id'] ?? null;
             self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);
@@ -1121,6 +1127,7 @@ class ABHelper {
         }
         // update_container records the status under its template's image name, which the recreated container carries
         self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter, self::pulledUpToDate($after['Config']['Image'] ?? null, $statuses));
+        ABNetDeps::updated($name, $before, $after);
     }
 
     /** Unraid's update status of the image the update pulled; a true counts only when this update changed the image's entry, as a pull that fails before it begins writes nothing (webgui#2816) */
