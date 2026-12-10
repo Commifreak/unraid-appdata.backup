@@ -219,7 +219,7 @@ class ABHelper {
     }
 
     /**
-     * Stops a container, then runs the stopped-container script once it is down
+     * Stops a container, then runs the stopped-container script once it is down, unless Abort was clicked
      * @param $container array
      * @return bool false if it is not backed up; it then decides whether it gets started again
      */
