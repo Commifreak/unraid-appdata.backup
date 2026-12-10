@@ -7,8 +7,6 @@ class ABNetDeps {
 
     /** Unraid's script that recreates a container from its template (6.12.4 and later) */
     private const REBUILD = ABSettings::DOCKER_SCRIPTS . '/rebuild_container';
-    /** docker run's on/off switches (29.9 --help): any other option written without = takes the next word as its value */
-    private const SWITCHES = ['--detach', '--help', '--init', '--interactive', '--no-healthcheck', '--oom-kill-disable', '--privileged', '--publish-all', '--quiet', '--read-only', '--rm', '--sig-proxy', '--tty', '--use-api-socket'];
 
     /** Starts waiting for their network container, as network container => [name => container] */
     private static array $waiting = [];
@@ -225,7 +223,7 @@ class ABNetDeps {
         }
         $order = [];
         foreach (ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder, false, false) as $ct) {
-            $members = $ct['isGroup'] ? ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$ct['Name']] ?? [], false, false, $abSettings->getContainerGroups($ct['Name'])) : [$ct];
+            $members = $ct['isGroup'] ? ABHelper::groupMembers($ct['Name'], false, false) : [$ct];
             $order   = array_merge($order, array_column($members, 'Name'));
         }
         return $order;
@@ -305,7 +303,7 @@ class ABNetDeps {
         }
         $found = $id === null ? '' : self::recreatedFrom($id);
         if ($found === null) {
-            $ct = self::inspect($id);
+            $ct = ABHelper::inspect($id);
             if ($ct === false) {
                 return self::runStartNetwork($name); // as above
             }
@@ -320,18 +318,8 @@ class ABNetDeps {
 
     /** The Id of the container whose network $name uses, as Docker stores it; null for another mode or a gone container; false when Docker could not be read */
     private static function networkId(string $name): string|false|null {
-        $ct = self::inspect($name);
+        $ct = ABHelper::inspect($name);
         return $ct === false ? false : self::target((string)($ct['HostConfig']['NetworkMode'] ?? ''));
-    }
-
-    /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */
-    private static function inspect(string $name): array|false|null {
-        global $dockerClient;
-        $ct = $dockerClient->getContainerDetails($name);
-        if (isset($ct['Id'])) {
-            return $ct;
-        }
-        return ABHelper::isGone($ct) ? null : false;
     }
 
     /** The container whose network $name used when the run began, as the list read then names it; null when it named none */
@@ -352,7 +340,7 @@ class ABNetDeps {
         if ($id === null || self::recreatedFrom($id) === null) {
             return false;
         }
-        $old = self::inspect($id);
+        $old = ABHelper::inspect($id);
         return $old === false ? null : $old === null;
     }
 
@@ -390,7 +378,7 @@ class ABNetDeps {
         if ($old !== null) {
             self::$recreated[$old] = $dependent; // the ones on its network point at its old Id, if it changed
         }
-        $now = self::inspect($dependent);
+        $now = ABHelper::inspect($dependent);
         if ($now === null) {
             ABHelper::backupLog("Rebuilding '$dependent' removed it and could not create it again: add it on the Docker tab (Add Container, then '$dependent' under User templates)" . self::thenRebuild($behind, ' from there') . '.', ABHelper::LOGLEVEL_ERR);
             return false;
@@ -410,8 +398,8 @@ class ABNetDeps {
 
     /** Before rebuild() runs the script: $network's container as Docker's inspect shows it now; when $dependent cannot be rebuilt, what rebuild() returns, after the log line ($fix, $advice, $behind: rebuild()'s) */
     private static function ready(string $dependent, string $network, bool $run, string $fix, string $advice, array $behind): array|bool {
-        $xml   = self::template($dependent);
-        $wants = $xml instanceof \SimpleXMLElement ? self::network($xml) : $xml;
+        $xml   = ABTemplate::template($dependent);
+        $wants = $xml instanceof \SimpleXMLElement ? (self::target(ABTemplate::containerNetworkMode($xml)) ?? '') : $xml;
         if ($wants === null) { // rebuild_container would not recreate it the way it was made
             ABHelper::backupLog("Could not rebuild '$dependent'. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
@@ -421,17 +409,17 @@ class ABNetDeps {
             self::$noScriptSaid = true;
             return false;
         }
-        $target = $wants === false ? false : self::inspect($network); // the script removes $dependent first: on a missing network container it is not created again
+        $target = $wants === false ? false : ABHelper::inspect($network); // the script removes $dependent first: on a missing network container it is not created again
         if (!is_array($target)) {
             $why = $target === null ? "'$network', whose network it uses, no longer exists. Once '$network' is back, $advice." : "Docker could not be read to check it against '$network', whose network it uses. If '$dependent' cannot start or reach anything, $advice.";
             ABHelper::backupLog("Did not rebuild '$dependent': $why", $target === null ? ABHelper::LOGLEVEL_ERR : ABHelper::LOGLEVEL_WARN);
             return $target === false && !$run; // held: the run's own start shows Docker's answer
         }
         if ($wants !== $network) { // the script could recreate it on another network, and start it there if it is in autostart
-            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. " . self::networkAdvice($dependent, $network) . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+            ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that its Unraid template puts it on the network of '$network', which it uses now. " . ABTemplate::networkAdvice($dependent, $network) . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
             return false;
         }
-        if (!self::sameImage($dependent, $xml)) { // the script runs the template's image name: a newer pull of it, or none (Docker pulls it), would update it
+        if (!ABTemplate::sameImage($dependent, $xml)) { // the script runs the template's image name: a newer pull of it, or none (Docker pulls it), would update it
             ABHelper::backupLog("Did not rebuild '$dependent': the run cannot confirm that a rebuild from its Unraid template (image '" . (string)$xml->Repository . "') would run the image it runs now. $fix", ABHelper::LOGLEVEL_ERR);
             return false;
         }
@@ -459,87 +447,7 @@ class ABNetDeps {
 
     /** What moves $name onto its network container's new Id: Unraid's rebuild from its template, else whatever made it */
     private static function rebuildHow(string $name): string {
-        return self::template($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as it has no usable Unraid template";
-    }
-
-    /** The Unraid template rebuild_container would read for $name (Unraid 7 ties one only to the dockerman label xmlToCommand sets); null when it has none, or the one Unraid finds names another; false when Docker could not be read */
-    private static function template(string $name): \SimpleXMLElement|false|null {
-        $ct = self::inspect($name);
-        if (!is_array($ct)) {
-            return false;
-        }
-        $file = ($ct['Config']['Labels']['net.unraid.docker.managed'] ?? null) === 'dockerman' ? (new \DockerTemplates())->getUserTemplate($name) : false;
-        $xml  = $file ? @simplexml_load_file($file) : false;
-        return $xml !== false && (string)$xml->Name === $name ? $xml : null; // getUserTemplate matches with ==, so '01' can find the one of '001'
-    }
-
-    /** The container whose network $xml puts its container on (Extra Parameters' --net first, as xmlToCommand), '' for none */
-    private static function network(\SimpleXMLElement $xml): string {
-        return self::target(self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField($xml)) ?? '';
-    }
-
-    /** Whether a rebuild from $xml runs the image $name runs now: false too when Docker could not be read, has no image by that name, or would pull first */
-    private static function sameImage(string $name, \SimpleXMLElement $xml): bool {
-        global $dockerClient;
-        $now  = self::inspect($name);
-        $repo = (string)$xml->Repository;
-        if (preg_match('/--pull(?:=|\s+)always/', str_replace(['\\', '"', "'"], '', (string)$xml->ExtraParams))) { // quotes and escapes do not change what Docker reads
-            return false; // Docker pulls before it creates: a newer image would run
-        }
-        if (str_contains($repo, '@')) { // a digest names one image for good: the same one when it made the container
-            return is_array($now) && ($now['Config']['Image'] ?? null) === $repo;
-        }
-        $id = $dockerClient->getImageID(preg_match('~:[^/]*$~', $repo) ? $repo : "$repo:latest"); // Docker's implicit tag: getImageID adds none after a registry's port
-        return is_array($now) && !empty($id) && str_starts_with(str_replace('sha256:', '', (string)($now['Image'] ?? '')), $id);
-    }
-
-    /** The Network field (or the older Networking/Mode, when it is empty) as Unraid 7.0 and later read it, which pass a container: value to Docker as written; '' on 6.12 and when the version is unread */
-    private static function networkField(\SimpleXMLElement $xml): string {
-        if (!self::fieldCounts()) {
-            return ''; // 6.12's xmlToVar passes a value that names no Docker network, container: too, as none
-        }
-        $field = (string)$xml->Network;
-        if ($field === '' && isset($xml->Networking->Mode)) { // as xmlToVar: templates that omit <Network> keep the older element
-            $field = (string)$xml->Networking->Mode;
-        }
-        return $field;
-    }
-
-    /** True when this Unraid (7.0 and later) passes a container: Network field to Docker; false on 6.12 and when the version is unread */
-    private static function fieldCounts(): bool {
-        global $unraidVersion;
-        $version = $unraidVersion['version'] ?? '';
-        return $version !== '' && version_compare($version, '7.0.0', '>=');
-    }
-
-    /** How to put $dependent on $network's network in its template, in the terms of this Unraid's edit page */
-    private static function networkAdvice(string $dependent, string $network): string {
-        return self::fieldCounts()
-            ? "To keep it on that network, edit '$dependent' on the Docker tab: set Network Type to Container and Container Network to '$network', remove any --net or --network from its Extra Parameters, and apply"
-            : "To keep it on that network, edit '$dependent' on the Docker tab: put --net=container:$network in its Extra Parameters, with no other --net or --network there, and apply";
-    }
-
-    /** The network one plain --net= or --network= in Extra Parameters sets (Unraid then leaves out the Network field); null when no --net or --network followed by =, a space or the end appears in them, quoted or not; '' when the run cannot tell (quoted, spaced, several, only inside a value, or after an option that may take it as its value) */
-    private static function extraNetwork(string $extra): ?string {
-        if (!preg_match('/--net(?:work)?(?:=|\s|$)/', $extra)) { // Unraid before 7.2.6 finds --net= anywhere, inside quotes too, and then leaves out the Network field
-            return null;
-        }
-        preg_match_all('/(?:[^\s\'"\\\\]+|\\\\.|\'[^\']*\'|"(?:[^"\\\\]|\\\\.)*")+/', $extra, $words); // shell words: a --net inside quotes is a value
-        $flags = preg_grep('/^--net(?:work)?(?:=|$)/', $words[0]);
-        $at    = count($flags) === 1 ? array_key_first($flags) : null;
-        if ($at === null || self::takesNext($words[0][$at - 1] ?? '')) { // --env --net=x: Docker reads the flag as --env's value
-            return '';
-        }
-        return preg_match('/^--net(?:work)?=([^\s\'"\\\\]+)$/', $flags[$at], $m) ? $m[1] : '';
-    }
-
-    /** Whether Docker reads the word after $word as its value: an option written without = that is not one of SWITCHES (or a cluster of their short forms) */
-    private static function takesNext(string $word): bool {
-        $word = str_replace(['\'', '"', '\\'], '', $word); // quotes and escapes do not change which option Docker reads
-        if (!str_starts_with($word, '-') || str_contains($word, '=')) {
-            return false;
-        }
-        return str_starts_with($word, '--') ? !in_array($word, self::SWITCHES, true) : !preg_match('/^-[diPqt]+$/', $word);
+        return ABTemplate::template($name) !== null ? "rebuild '$name' from the Docker tab" : "recreate '$name' the way it was made, as it has no usable Unraid template";
     }
 
     /** $tip: say when one group would save the restart (never in a chain, where the first network container restarts them all) */
