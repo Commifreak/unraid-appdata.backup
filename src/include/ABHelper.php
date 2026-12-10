@@ -312,6 +312,14 @@ class ABHelper {
         return isset(self::$stoppedByRun[$name]);
     }
 
+    /** After $container's stop: the stopped-container script, when it is down now (the run stopped it, or it was stopped before the run), not one left running or paused */
+    private static function stoppedScript(array $container): void {
+        global $abSettings;
+        if (self::isStoppedByRun($container['Name']) || (empty($container['Running']) && empty($container['Paused']))) {
+            self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
+        }
+    }
+
     /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
     public static function isGone($details): bool {
         return str_starts_with((string)($details['message'] ?? ''), 'No such container');
@@ -1284,6 +1292,7 @@ class ABHelper {
                             self::setCurrentContainerName($container, true);
                             continue;
                         }
+                        self::stoppedScript($container); // before any snapshot; Abort is checked before the next stop and after this loop
                         $queued++;
                         if ($abSettings->snapshotMode == 'yes') {
                             $plans[$container['Name']] = self::backupPlan($container);
@@ -1417,6 +1426,7 @@ class ABHelper {
                         self::setCurrentContainerName($container, true);
                         continue;
                     }
+                    self::stoppedScript($container);
 
                     if (self::abortRequested()) {
                         return false;
