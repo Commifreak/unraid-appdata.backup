@@ -8,6 +8,7 @@ require_once __DIR__ . '/ABIntegrity.php';
 require_once __DIR__ . '/ABSteps.php';
 require_once __DIR__ . '/ABVerify.php';
 require_once __DIR__ . '/ABNetDeps.php';
+require_once __DIR__ . '/ABTemplate.php';
 require_once __DIR__ . '/ABUpdate.php';
 
 /**
@@ -315,14 +316,22 @@ class ABHelper {
         return str_starts_with((string)($details['message'] ?? ''), 'No such container');
     }
 
+    /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */
+    public static function inspect(string $name): array|false|null {
+        global $dockerClient;
+        $ct = $dockerClient->getContainerDetails($name);
+        if (isset($ct['Id'])) {
+            return $ct;
+        }
+        return self::isGone($ct) ? null : false;
+    }
+
     /**
      * Starts a container
      * @param $container array
-     * @return bool false only when it did not start after the retries
+     * @return bool false when it did not start: after the retries, or held back by ABNetDeps::holdStart (the container whose network it uses did not start, or its rebuild failed)
      */
     public static function startContainer($container) {
-        global $dockerClient;
-
         if (in_array($container['Name'], self::$skipStartContainers)) {
             self::backupLog("Not starting " . $container['Name'] . ": this backup did not stop it.");
             return true;
@@ -330,6 +339,14 @@ class ABHelper {
         if (($held = ABNetDeps::holdStart($container)) !== null) {
             return $held;
         }
+        $started = self::startWithRetries($container);
+        ABNetDeps::afterStart($container['Name'], $started === true);
+        return $started !== false;
+    }
+
+    /** startContainer's Docker start, up to 3 tries, then its autostart delay; null when Docker no longer has the container (no delay then) */
+    private static function startWithRetries(array $container): ?bool {
+        global $dockerClient;
 
         $dockerContainerStarted = false;
         $dockerStartTry         = 1;
@@ -354,8 +371,7 @@ class ABHelper {
                 $missing = str_contains($dockerStartCode, "No such container");
                 if ($missing && self::isGone($dockerClient->getContainerDetails($container['Name']))) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
-                    ABNetDeps::afterStart($container['Name'], false);
-                    return true;
+                    return null;
                 }
 
                 $why = ABNetDeps::startFailure($container['Name'], (string)$dockerStartCode) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
@@ -385,7 +401,6 @@ class ABHelper {
             // Sleep 2 seconds in general
             sleep(2);
         }
-        ABNetDeps::afterStart($container['Name'], $dockerContainerStarted);
         return $dockerContainerStarted;
     }
 
@@ -1352,16 +1367,20 @@ class ABHelper {
      * @return array|false
      */
     public static function resolveContainer($container, $reverse = false) {
-        global $dockerContainers, $abSettings;
         if ($container['isGroup']) {
             self::setCurrentContainerName($container);
-            $groupMembers = $abSettings->getContainerGroups($container['Name']);
             self::backupLog("Reached a group: " . $container['Name'], self::LOGLEVEL_DEBUG);
-            $sortedGroupContainers = self::sortContainers($dockerContainers, $abSettings->containerGroupOrder[$container['Name']], $reverse, true, $groupMembers);
+            $sortedGroupContainers = self::groupMembers($container['Name'], $reverse);
             self::backupLog("Containers in this group: " . implode(', ', array_column($sortedGroupContainers, 'Name')), self::LOGLEVEL_DEBUG);
             return $sortedGroupContainers;
         }
         return false;
+    }
+
+    /** $group's members in the run's containers ($dockerContainers), in the group's start order ($reverse: reversed); with $removeSkipped, not the Skip? Yes ones. Only for a group sortContainers listed: a name that is no group gets every container, or none */
+    public static function groupMembers(string $group, bool $reverse = false, bool $removeSkipped = true): array {
+        global $dockerContainers, $abSettings;
+        return self::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$group] ?? [], $reverse, $removeSkipped, $abSettings->getContainerGroups($group));
     }
 
     public static function setCurrentContainerName($container, $remove = false) {
