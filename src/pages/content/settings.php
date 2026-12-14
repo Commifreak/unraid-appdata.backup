@@ -803,9 +803,23 @@ HTML;
     </dl>
 
     <blockquote class='inline_help'>
-        <p>Runs the selected script for each container immediately BEFORE creating the tarfile. If the script returns
-            <code>2</code>, the backup will be skipped! Sent arguments: <code>pre-container</code>,
+        <p>Runs the selected script for each container BEFORE it is stopped. If the script returns <code>2</code>, that
+            container is skipped: not stopped and not backed up. Sent arguments: <code>pre-container</code>,
             <code>container name</code></p>
+    </blockquote>
+
+    <dl data-ab-flash-off>
+        <dt>Stopped-container script</dt>
+        <dd><input style="width: 500px;" type='text' class='ftAttach' id="stoppedContainerScript" name="stoppedContainerScript"
+                   value="<?= htmlspecialchars($abSettings->stoppedContainerScript) ?>"
+                   data-pickroot="/mnt/"/></dd>
+    </dl>
+
+    <blockquote class='inline_help'>
+        <p>Runs the selected script for each container while it is down: right after the run stops it, or when its turn comes
+            if it was not running. With <b>Use snapshots</b>, it runs before the snapshot. It also runs for a container set to
+            stop/start only. Not for one that keeps running (<b>Skip stopping of container?</b>) or is paused. Its exit code
+            cannot skip the container. Sent arguments: <code>stopped-container</code>, <code>container name</code></p>
     </blockquote>
 
     <dl data-ab-flash-off>

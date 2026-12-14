@@ -7,6 +7,9 @@ require_once __DIR__ . '/ABSnapshot.php';
 require_once __DIR__ . '/ABIntegrity.php';
 require_once __DIR__ . '/ABSteps.php';
 require_once __DIR__ . '/ABVerify.php';
+require_once __DIR__ . '/ABNetDeps.php';
+require_once __DIR__ . '/ABTemplate.php';
+require_once __DIR__ . '/ABUpdate.php';
 
 /**
  * This is a helper class for some useful things
@@ -23,12 +26,6 @@ class ABHelper {
 
     /** The levels that end the script; @ cannot silence them */
     const FATAL_ERRORS = E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_USER_ERROR | E_RECOVERABLE_ERROR;
-
-    /** How often updateContainer() runs update_container when it leaves the container untouched (e.g. the registry refused the pull) */
-    const UPDATE_ATTEMPTS = 3;
-
-    /** Seconds between those attempts */
-    const UPDATE_RETRY_DELAY = 10;
 
     /**
      * @var array Store some temporary data about containers, which should skipped during start routine
@@ -218,7 +215,7 @@ class ABHelper {
     }
 
     /**
-     * Stops a container
+     * Stops a container, then runs the stopped-container script once it is down, unless Abort was clicked
      * @param $container array
      * @return bool false if it is not backed up; it then decides whether it gets started again
      */
@@ -271,6 +268,9 @@ class ABHelper {
             }
             self::backupLog("No stopping needed for {$container['Name']}: $state");
         }
+        if (!$container['Paused'] && !self::abortRequested()) { // the fresh state: a pre-backup or pre-container script may have stopped it; Abort is the caller's to handle
+            self::handlePrePostScript($abSettings->stoppedContainerScript, 'stopped-container', $container['Name']);
+        }
         return true;
     }
 
@@ -306,39 +306,51 @@ class ABHelper {
         return is_bool($running) ? !$running : null;
     }
 
+    /** True while $name is stopped by this run and not started again */
+    public static function isStoppedByRun(string $name): bool {
+        return isset(self::$stoppedByRun[$name]);
+    }
+
+    /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
+    public static function isGone($details): bool {
+        return str_starts_with((string)($details['message'] ?? ''), 'No such container');
+    }
+
+    /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */
+    public static function inspect(string $name): array|false|null {
+        global $dockerClient;
+        $ct = $dockerClient->getContainerDetails($name);
+        if (isset($ct['Id'])) {
+            return $ct;
+        }
+        return self::isGone($ct) ? null : false;
+    }
+
     /**
      * Starts a container
      * @param $container array
-     * @return bool false only when it did not start after the retries
+     * @return bool false when it did not start: after the retries, or held back by ABNetDeps::holdStart (the container whose network it uses did not start, or its rebuild failed)
      */
     public static function startContainer($container) {
-        global $dockerClient;
-
         if (in_array($container['Name'], self::$skipStartContainers)) {
             self::backupLog("Not starting " . $container['Name'] . ": this backup did not stop it.");
             return true;
         }
+        if (($held = ABNetDeps::holdStart($container)) !== null) {
+            return $held;
+        }
+        $started = self::startWithRetries($container);
+        ABNetDeps::afterStart($container['Name'], $started === true);
+        return $started !== false;
+    }
+
+    /** startContainer's Docker start, up to 3 tries, then its autostart delay; null when Docker no longer has the container (no delay then) */
+    private static function startWithRetries(array $container): ?bool {
+        global $dockerClient;
 
         $dockerContainerStarted = false;
         $dockerStartTry         = 1;
-        $delay                  = 0;
-
-        // @todo: Some kind of caching?
-        if (file_exists(ABSettings::$unraidAutostartFile) && $autostart = file(ABSettings::$unraidAutostartFile)) {
-            foreach ($autostart as $autostartLine) {
-                $line = explode(" ", trim($autostartLine));
-                if ($line[0] == $container['Name'] && isset($line[1])) {
-                    if (is_numeric($line[1])) {
-                        $delay = (int)$line[1];
-                    } else {
-                        self::backupLog("Ignoring non-numeric autostart delay '{$line[1]}' for {$container['Name']}", self::LOGLEVEL_WARN);
-                    }
-                    break;
-                }
-            }
-        } else {
-            self::backupLog("Docker autostart file is NOT present!", self::LOGLEVEL_DEBUG);
-        }
+        $delay                  = self::autostartDelay($container['Name']);
 
         do {
             self::backupLog("Starting {$container['Name']}... (try #$dockerStartTry) ", self::LOGLEVEL_INFO, false);
@@ -356,17 +368,19 @@ class ABHelper {
                     continue;
                 }
 
-                if (str_contains($dockerStartCode, "No such container")) {
+                $missing = str_contains($dockerStartCode, "No such container");
+                if ($missing && self::isGone($dockerClient->getContainerDetails($container['Name']))) { // an older Docker may say it of the network container
                     self::backupLog("Container '" . $container['Name'] . "' has been removed - not starting it.", self::LOGLEVEL_INFO, true, true);
-                    return true;
+                    return null;
                 }
 
-                self::backupLog("Container '" . $container['Name'] . "' did not start! - Code: " . $dockerStartCode, self::LOGLEVEL_WARN, true, true);
-                if ($dockerStartTry < 3) {
+                $why = ABNetDeps::startFailure($container['Name'], (string)$dockerStartCode) ?? "Code: " . $dockerStartCode; // Unraid's text for Docker's 409 here is 'Image can not be deleted'
+                self::backupLog("Container '" . $container['Name'] . "' did not start! - " . $why, self::LOGLEVEL_WARN, true, true);
+                if ($dockerStartTry < 3 && !$missing) { // a 404 here names the network container: a retry cannot bring it back
                     $dockerStartTry++;
                     sleep(5);
                 } else {
-                    self::backupLog("Container '" . $container['Name'] . "' did not start after multiple tries, skipping. More info in debug log", self::LOGLEVEL_ERR);
+                    self::backupLog("Container '" . $container['Name'] . "' did not start" . ($missing ? '' : ' after multiple tries') . ", skipping. More info in debug log", self::LOGLEVEL_ERR);
                     $output = null;
                     exec("docker ps -a", $output);
                     self::backupLog(self::dump('docker ps -a', $output), self::LOGLEVEL_DEBUG);
@@ -388,6 +402,26 @@ class ABHelper {
             sleep(2);
         }
         return $dockerContainerStarted;
+    }
+
+    /** Seconds Unraid's autostart waits after starting $name, which the run waits too */
+    public static function autostartDelay(string $name): int {
+        // @todo: Some kind of caching?
+        if (!file_exists(ABSettings::$unraidAutostartFile) || !($autostart = file(ABSettings::$unraidAutostartFile))) {
+            self::backupLog("Docker autostart file is NOT present!", self::LOGLEVEL_DEBUG);
+            return 0;
+        }
+        foreach ($autostart as $autostartLine) {
+            $line = explode(" ", trim($autostartLine));
+            if ($line[0] == $name && isset($line[1])) {
+                if (is_numeric($line[1]) && $line[1] >= 0) { // the Docker tab saves -1 as typed; sleep(-1) throws
+                    return (int)$line[1];
+                }
+                self::backupLog("Ignoring non-numeric or negative autostart delay '{$line[1]}' for $name", self::LOGLEVEL_WARN);
+                return 0;
+            }
+        }
+        return 0;
     }
 
     /**
@@ -1050,87 +1084,6 @@ class ABHelper {
         self::backupLog(self::dump('PHP error', $error), self::LOGLEVEL_DEBUG);
     }
 
-    /** Installs the update planned for $name, unless its backup just failed: then there would be no fresh backup to go back to */
-    private static function updateAfterBackup($name, $backedUp) {
-        global $dockerUpdateList;
-        if (!in_array($name, $dockerUpdateList)) {
-            return;
-        }
-        if (!$backedUp) {
-            self::backupLog("Not updating $name: its backup failed, so there would be no fresh backup to go back to.", self::LOGLEVEL_WARN);
-            return;
-        }
-        self::updateContainer($name);
-    }
-
-    public static function updateContainer($name) {
-        global $dockerClient;
-        self::backupLog("Installing planned update for $name...");
-        $before      = $dockerClient->getContainerDetails($name);
-        $imageBefore = $before['Image'] ?? null;
-        $idBefore    = $before['Id'] ?? null;
-
-        for ($attempt = 1; ; $attempt++) {
-            $output = $resultcode = null;
-            exec('/usr/local/emhttp/plugins/dynamix.docker.manager/scripts/update_container ' . escapeshellarg($name) . ' 2>&1', $output, $resultcode);
-            self::backupLog(self::dump("update_container return (attempt $attempt): $resultcode, output", $output), self::LOGLEVEL_DEBUG);
-
-            // update_container removes and recreates the container, so a missing one means the recreate failed.
-            $dockerClient->flushCaches();
-            if (!$dockerClient->doesContainerExist($name)) {
-                self::backupLog("Updating '$name' failed: the container no longer exists!", self::LOGLEVEL_ERR);
-                return;
-            }
-
-            // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
-            // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
-            $after      = $dockerClient->getContainerDetails($name);
-            $imageAfter = $after['Image'] ?? null;
-            $idAfter    = $after['Id'] ?? null;
-            self::backupLog("Image of '$name' before the update: " . ($imageBefore ?? 'unreadable') . ", after: " . ($imageAfter ?? 'unreadable') . "; container recreated: " . ($idBefore !== null && $idAfter !== null ? ($idBefore === $idAfter ? 'no' : 'yes') : 'unknown'), self::LOGLEVEL_DEBUG);
-            $untouched = in_array($resultcode, [0, 1], true) && $imageBefore !== null && $imageBefore === $imageAfter && $idBefore !== null && $idBefore === $idAfter;
-            if (!$untouched || $attempt >= self::UPDATE_ATTEMPTS) {
-                break;
-            }
-            if (!self::abortRequested()) {
-                // Info: a warning can notify, even when the next attempt works.
-                self::backupLog("Updating '$name': update_container left it untouched (attempt $attempt of " . self::UPDATE_ATTEMPTS . "), trying again in " . self::UPDATE_RETRY_DELAY . " seconds...");
-                sleep(self::UPDATE_RETRY_DELAY);
-            }
-            if (self::abortRequested()) {
-                self::backupLog("Not trying the update of '$name' again: abort requested. It still runs the old image.");
-                return;
-            }
-        }
-        self::reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter);
-    }
-
-    /** Logs the outcome of updateContainer's last attempt, and notifies as the log level and the update notification setting ask */
-    private static function reportUpdate($name, $untouched, $resultcode, $imageBefore, $imageAfter) {
-        global $abSettings;
-        if ($untouched) {
-            self::backupLog("Updating '$name' failed: update_container left it untouched " . self::UPDATE_ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", self::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
-            return;
-        }
-        if ($resultcode != 0) {
-            self::backupLog("Updating '$name' failed: update_container returned $resultcode!", self::LOGLEVEL_ERR);
-            return;
-        }
-        if ($imageBefore === null || $imageAfter === null) {
-            self::backupLog("Cannot tell whether the update of '$name' worked: its image cannot be read!", self::LOGLEVEL_WARN);
-            return;
-        }
-        if ($imageBefore === $imageAfter) {
-            self::backupLog("Updating '$name' failed: it still runs the same image! Either the pull failed before it began (is the registry reachable?) or there was no newer image.", self::LOGLEVEL_ERR);
-            return;
-        }
-        self::backupLog("'$name' updated.");
-
-        if ($abSettings->updateLogWanted == 'yes') {
-            self::notify("Appdata Backup", "Container '$name' updated!", "Container '$name' was successfully updated during this backup run!");
-        }
-    }
-
     /** Starts containers and group members in start order; false if an abort was requested */
     private static function startContainers($containers) {
         self::backupLog("Set containers to previous state");
@@ -1175,6 +1128,7 @@ class ABHelper {
             return;
         }
         self::backupLog("Backup cancelled! Starting the containers this run stopped: " . implode(', ', array_keys($toStart)), self::LOGLEVEL_WARN);
+        ABNetDeps::forgetFailures();
         foreach ($toStart as $container) {
             self::setCurrentContainerName($container);
             ABSteps::detail($container['Name']);
@@ -1287,7 +1241,7 @@ class ABHelper {
                             return false;
                         }
 
-                        self::updateAfterBackup($container['Name'], $backedUp);
+                        ABUpdate::afterBackup($container['Name'], $backedUp);
 
                         if (self::abortRequested()) {
                             return false;
@@ -1384,7 +1338,7 @@ class ABHelper {
                         return false;
                     }
 
-                    self::updateAfterBackup($container['Name'], $backedUp);
+                    ABUpdate::afterBackup($container['Name'], $backedUp);
 
                     if (self::abortRequested()) {
                         return false;
@@ -1413,16 +1367,20 @@ class ABHelper {
      * @return array|false
      */
     public static function resolveContainer($container, $reverse = false) {
-        global $dockerContainers, $abSettings;
         if ($container['isGroup']) {
             self::setCurrentContainerName($container);
-            $groupMembers = $abSettings->getContainerGroups($container['Name']);
             self::backupLog("Reached a group: " . $container['Name'], self::LOGLEVEL_DEBUG);
-            $sortedGroupContainers = self::sortContainers($dockerContainers, $abSettings->containerGroupOrder[$container['Name']], $reverse, true, $groupMembers);
+            $sortedGroupContainers = self::groupMembers($container['Name'], $reverse);
             self::backupLog("Containers in this group: " . implode(', ', array_column($sortedGroupContainers, 'Name')), self::LOGLEVEL_DEBUG);
             return $sortedGroupContainers;
         }
         return false;
+    }
+
+    /** $group's members in the run's containers ($dockerContainers), in the group's start order ($reverse: reversed); with $removeSkipped, not the Skip? Yes ones. Only for a group sortContainers listed: a name that is no group gets every container, or none */
+    public static function groupMembers(string $group, bool $reverse = false, bool $removeSkipped = true): array {
+        global $dockerContainers, $abSettings;
+        return self::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$group] ?? [], $reverse, $removeSkipped, $abSettings->getContainerGroups($group));
     }
 
     public static function setCurrentContainerName($container, $remove = false) {
