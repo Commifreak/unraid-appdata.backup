@@ -696,16 +696,16 @@ if (($code ?? 0) != 0) {
                 <p>By default the backup uses the list below: drag containers in it to change the order. With <b>Docker tab order</b> it follows the order of the Docker tab instead, so drag containers there; the list here is kept but not used. The list shows the order that applies.</p>
             </blockquote>
             <dl>
-                <dt><b>Follow Compose depends_on?</b></dt>
+                <dt><b>Keep Compose stacks together?</b></dt>
                 <dd><select id="composeOrder" name="composeOrder" data-setting="<?= htmlspecialchars($abSettings->composeOrder) ?>">
                         <option value="no">No</option>
                         <option value="yes">Yes</option>
                     </select></dd>
             </dl>
             <blockquote class='inline_help'>
-                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, that only holds inside a group, so put the whole stack in one (<b>Member of group</b>). Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
+                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, each stack is also one group: all of it is down until its last container is backed up, or only while it stops and starts if <b>Use snapshots</b> works for all its data. A stack with a container in a group you set stays as you set it. Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
             </blockquote>
-            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. The run's log shows the order it used.</p>
+            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other. The run's log shows the order it used.</p>
             <?php
             /**
              * Each list item carries its place in both orders, so switching "Order from" re-sorts the list without
