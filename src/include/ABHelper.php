@@ -1278,7 +1278,9 @@ class ABHelper {
                     return false;
                 }
 
-                self::handlePrePostScript($abSettings->postBackupScript, 'post-backup', $abDestination);
+                if ($top) { // a group's run is not the end of the backup
+                    self::handlePrePostScript($abSettings->postBackupScript, 'post-backup', $abDestination);
+                }
 
                 if (self::abortRequested()) {
                     return false;
