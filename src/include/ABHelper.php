@@ -716,7 +716,7 @@ class ABHelper {
 
         if (self::abortRequested()) {
             self::backupLog($created);
-            return true;
+            return $whole;
         }
 
         if ($containerSettings['verifyBackup'] == 'yes') {
