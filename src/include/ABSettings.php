@@ -172,6 +172,8 @@ class ABSettings {
     public array $containerSettings = [];
     /** 'custom' (also any value but 'unraid') starts containers in the saved containerOrder list; 'unraid' in the Docker tab's order */
     public string $containerOrderMode = 'custom';
+    /** 'yes' moves Compose containers after the ones they depend on, whichever order containerOrderMode picks (ABCompose) */
+    public string $composeOrder = 'no';
     public array $containerOrder = [];
     public array $containerGroupOrder = [];
     public string $preRunScript = '';
@@ -559,8 +561,8 @@ class ABSettings {
         return $post;
     }
 
-    /** Names of the containers Docker has, dead and unreadable ones too (getDockerContainers leaves those out from Unraid 7.2); null when Docker is stopped or did not answer with a whole list */
-    private static function dockerNames() {
+    /** Docker's containers as name => labels, dead and unreadable ones too (getDockerContainers leaves those out from Unraid 7.2); null when Docker is stopped or did not answer with a whole list */
+    public static function dockerLabels(): ?array {
         if (!ABHelper::isDockerRunning()) {
             return null;
         }
@@ -573,14 +575,21 @@ class ABSettings {
         if ($status !== true || !is_array($list)) { // true: HTTP 2xx (DockerClient::$codes)
             return null;
         }
-        $names = [];
+        $labels = [];
         foreach ($list as $ct) {
+            $ct = (array)$ct;
             // Its own name: a link alias ("/app/redis") has a second slash, and docker ps leaves it out too
-            if ($own = preg_grep('#^/[^/]+$#', (array)(((array)$ct)['Names'] ?? []))) {
-                $names[] = substr(reset($own), 1);
+            if ($own = preg_grep('#^/[^/]+$#', (array)($ct['Names'] ?? []))) {
+                $labels[substr(reset($own), 1)] = (array)($ct['Labels'] ?? []);
             }
         }
-        return $names;
+        return $labels;
+    }
+
+    /** The names in dockerLabels(), or its null */
+    private static function dockerNames(): ?array {
+        $labels = self::dockerLabels();
+        return $labels === null ? null : array_map('strval', array_keys($labels)); // a numeric name is an int key
     }
 
     /** Settings tab: puts back what the page could not draw of a container Docker still has (of every one when its list cannot be read): its saved row, and its places in the start order and its group's */
@@ -804,7 +813,7 @@ class ABSettings {
             'Destination' => $run->destination,
             'Retention'   => ABRetention::describe($run),
             'Containers'  => $this->extraContainers ? implode(', ', $this->extraContainers) : 'none',
-            'Start order' => $this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab'),
+            'Start order' => ($this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab')) . ($this->composeOrder === 'yes' ? ', then Compose depends_on' : ''),
         ];
         foreach (self::EXTRA_SAME_AS as $mainKey => $extraKey) {
             $value                     = (string)$run->$mainKey;

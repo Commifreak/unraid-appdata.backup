@@ -11,6 +11,7 @@ require_once __DIR__ . '/ABNetDeps.php';
 require_once __DIR__ . '/ABTemplate.php';
 require_once __DIR__ . '/ABUpdate.php';
 require_once __DIR__ . '/ABCause.php';
+require_once __DIR__ . '/ABCompose.php';
 
 /**
  * This is a helper class for some useful things
@@ -518,6 +519,7 @@ class ABHelper {
                 return false;
             }));
         }
+        $sortedContainers = ABCompose::inOrder($sortedContainers, $memberGroup);
         return $reverse ? array_reverse($sortedContainers) : $sortedContainers;
     }
 
