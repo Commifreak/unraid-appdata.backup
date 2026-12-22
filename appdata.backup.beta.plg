@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.23b1">
-        <!ENTITY sha256    "ef140f5404c7624c00fd3cdd7ea16010215ff282a5448b53566c14d0e11e0049">
+        <!ENTITY version   "2026.12.23b2">
+        <!ENTITY sha256    "2e4dfd9554ca55d0da506febffd14d8de23843f9e2d916bf8e6805100cb121ad">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,11 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.23b2
+- 🩹 Fix folders given to a container with `--mount`, or in Compose with `create_host_path: false`, being left out of the backup
+- 🔧 "Save external volumes?" covers these folders too: with it on, a large media folder given this way is now backed up
+- 🔧 If Docker cannot say what a container's mounts are, the run fails, so retention keeps the older backups
+- 🔧 When zip cannot read a file on the flash drive, the log says the drive may be failing and to check the syslog before a restart
 ###2026.12.23b1
 - ➕ New "Keep Compose stacks together?" setting, off by default: Compose containers start in their `depends_on` order and stop in reverse
 - ➕ With it on, each Compose stack is stopped, backed up and started as one group when containers are backed up one at a time
