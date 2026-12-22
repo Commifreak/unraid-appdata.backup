@@ -141,8 +141,8 @@ class ABIntegrity {
         // a file that went while the others were hashed is not flushed (flushList), so it is not listed either
         $lines   = array_filter($lines, fn($name) => file_exists(self::$set . "/$name"), ARRAY_FILTER_USE_KEY);
         $content = implode("\n", $lines) . "\n";
-        if (file_put_contents(self::$set . '/' . self::FILE, $content) !== strlen($content)) {
-            ABHelper::backupLog("Writing " . self::FILE . " failed!", ABHelper::LOGLEVEL_ERR);
+        if (($why = ABCause::of(fn() => file_put_contents(self::$set . '/' . self::FILE, $content) === strlen($content))) !== null) {
+            ABHelper::backupLog("Writing " . self::FILE . " into " . self::$set . " failed: $why", ABHelper::LOGLEVEL_ERR);
             ABHelper::$errorOccured = true;
             return;
         }
