@@ -12,11 +12,12 @@ class ABCompose {
     /** Container => the containers it depends on. Empty until load(): the pages, and a run with the setting off, keep their order */
     private static array $dependsOn = [];
 
-    /** Links already logged as not followed: a run sorts several times */
-    private static array $said = [];
+    /** The links inOrder() could not follow, as text => true, for logOrder() */
+    private static array $loops = [];
 
     /** Reads every container's depends_on, of the ones outside the run too: they can link two inside it. False when there is none to follow, which it logs */
     public static function load(): bool {
+        global $dockerContainers;
         $containers = ABSettings::dockerLabels();
         if ($containers === null) {
             ABHelper::backupLog("Docker's container list could not be read, so this run does not follow Compose depends_on.", ABHelper::LOGLEVEL_WARN);
@@ -24,15 +25,20 @@ class ABCompose {
         }
         $services = [];
         foreach ($containers as $name => $labels) {
-            $services[$labels[self::LABEL . 'project'] ?? ''][$labels[self::LABEL . 'service'] ?? ''][] = (string)$name; // a scaled service has several
+            if (isset($labels[self::LABEL . 'service'])) {
+                $services[$labels[self::LABEL . 'project'] ?? ''][$labels[self::LABEL . 'service']][] = (string)$name; // a scaled service has several
+            }
         }
+        $networks        = array_map([ABNetDeps::class, 'networkMode'], array_column($dockerContainers, null, 'Name'));
         self::$dependsOn = [];
         foreach ($containers as $name => $labels) {
-            $project = $labels[self::LABEL . 'project'] ?? '';
-            foreach ($project === '' ? [] : explode(',', $labels[self::LABEL . 'depends_on'] ?? '') as $entry) {
-                $service = explode(':', $entry)[0]; // service:condition:restart; older Compose leaves out the last one or two
-                foreach ($service === '' ? [] : $services[$project][$service] ?? [] as $needed) {
+            $stack = $services[$labels[self::LABEL . 'project'] ?? ''] ?? [];
+            foreach (explode(',', $labels[self::LABEL . 'depends_on'] ?? '') as $entry) {
+                foreach ($stack[explode(':', $entry)[0]] ?? [] as $needed) { // service:condition:restart; older Compose leaves out the last one or two
                     self::$dependsOn[$name][] = $needed;
+                    if (isset($networks[$needed])) {
+                        self::$dependsOn[$name][] = $networks[$needed]; // $needed itself only starts after this one: ABNetDeps::holdStart()
+                    }
                 }
             }
         }
@@ -59,15 +65,15 @@ class ABCompose {
         // The run leaves a skipped member alone, so what it depends on does not hold its group back
         $groupOf = array_filter($groupOf, fn($name) => $abSettings->getContainerSpecificSettings((string)$name)['skip'] !== 'yes', ARRAY_FILTER_USE_KEY);
         $groupOf = array_map(fn($group) => "__grp__$group", $groupOf);
-        $ordered = $done = $loops = [];
-        $visit   = function (string $unit) use (&$visit, &$ordered, &$done, &$loops, $units, $groupOf) {
+        $ordered = $done = [];
+        $visit   = function (string $unit) use (&$visit, &$ordered, &$done, $units, $groupOf) {
             $done[$unit] = false; // begun
             $needs       = self::needs($unit, $groupOf);
             foreach (array_keys(array_intersect_key($units, $needs) + $needs) as $needed) { // in $sorted's order; one outside the run is only passed through
                 if (!isset($done[$needed])) {
                     $visit((string)$needed);
                 } elseif (!$done[$needed]) {
-                    $loops[] = self::label($unit) . ' to ' . self::label((string)$needed);
+                    self::$loops[self::label($unit) . ' to ' . self::label((string)$needed)] = true;
                 }
             }
             $done[$unit] = true;
@@ -80,7 +86,6 @@ class ABCompose {
                 $visit((string)$unit);
             }
         }
-        self::reportLoops($loops);
         return $ordered;
     }
 
@@ -96,20 +101,18 @@ class ABCompose {
         return $needs;
     }
 
-    /** Logs the order the run uses, each group with its members */
+    /**
+     * Logs the order the run uses, each group with its members, and the links it does not follow. Compose refuses a loop, so one comes from a group
+     * with part of a stack, or from old labels: Compose does not recreate a container for a changed depends_on
+     */
     public static function logOrder(array $sorted): void {
         global $abSettings;
         $names = array_map(fn($ct) => $ct['isGroup'] ? "group '{$ct['Name']}' (" . implode(', ', array_column(ABHelper::groupMembers($ct['Name']), 'Name')) . ')' : $ct['Name'], $sorted);
-        $how   = $abSettings->backupMethod === 'oneAfterTheOther' ? 'one at a time, from the last to the first; inside a group they start in this order' : 'they start in this order and stop in reverse';
-        ABHelper::backupLog("Container order, following Compose depends_on ($how): " . implode(', ', $names));
-    }
-
-    /** Compose refuses a loop, so it comes from a group with part of a stack, or from old labels: Compose does not recreate a container for a changed depends_on */
-    private static function reportLoops(array $loops): void {
-        if ($new = array_diff($loops, self::$said)) {
-            self::$said = [...self::$said, ...$new];
-            ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', $new) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it is in no group, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
+        if (self::$loops) {
+            ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', array_keys(self::$loops)) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it is in no group, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
         }
+        $how = $abSettings->backupMethod === 'oneAfterTheOther' ? 'one at a time, from the last to the first; inside a group they start in this order' : 'they start in this order and stop in reverse';
+        ABHelper::backupLog("Container order, following Compose depends_on ($how): " . implode(', ', $names));
     }
 
     /** How the log names a unit of inOrder() */

@@ -282,7 +282,7 @@ class ABNetDeps {
     }
 
     /** The container named by $ct's container network mode; for container:??? (Unraid's docker inspect of it failed, or it is gone) the one byId finds; null for another mode, or when none is found */
-    private static function networkMode(array $ct): ?string {
+    public static function networkMode(array $ct): ?string {
         $target = self::target((string)($ct['NetworkMode'] ?? ''));
         return $target === '???' ? self::byId($ct['Name'] ?? '') : $target;
     }
