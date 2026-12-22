@@ -432,7 +432,7 @@ class ABNetDeps {
         if ($run !== !empty($now['State']['Running'])) {
             $code = $run ? $dockerClient->startContainer($dependent) : $dockerClient->stopContainer($dependent); // stopped: the run's start would find it running
             if ($code !== true && $run) {
-                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab' . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code." . ABCause::dockerStart($dependent)) . ' Start it from the Docker tab' . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
                 return false;
             }
             if ($code !== true) {

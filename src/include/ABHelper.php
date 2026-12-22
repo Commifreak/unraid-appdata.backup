@@ -10,6 +10,7 @@ require_once __DIR__ . '/ABVerify.php';
 require_once __DIR__ . '/ABNetDeps.php';
 require_once __DIR__ . '/ABTemplate.php';
 require_once __DIR__ . '/ABUpdate.php';
+require_once __DIR__ . '/ABCause.php';
 
 /**
  * This is a helper class for some useful things
@@ -31,6 +32,8 @@ class ABHelper {
      * @var array Store some temporary data about containers, which should skipped during start routine
      */
     private static $skipStartContainers = [];
+    /** @var array<string, bool> name => it keeps running during its backup (Skip stopping of container?), as stopContainer() found it */
+    private static $leftRunning = [];
 
     private static $emojiLevels = [
         self::LOGLEVEL_INFO => 'ℹ️',
@@ -138,7 +141,7 @@ class ABHelper {
             self::backupLog("Script executed!");
 
             if ($resultcode != 0 && $resultcode != 2) {
-                self::backupLog("Script did not return 0 (ok) or 2 (skip). It returned $resultcode!", self::LOGLEVEL_WARN);
+                self::backupLog("$script did not return 0 (ok) or 2 (skip). It returned $resultcode!", self::LOGLEVEL_WARN);
             }
             return $resultcode;
         } else {
@@ -239,10 +242,12 @@ class ABHelper {
         $container['Paused']  = $container['State']['Paused'];
         $container['Name']    = ltrim($container['Name'], '/');
 
-        if ($container['Running'] && !$container['Paused']) {
+        $running                  = $container['Running'] && !$container['Paused'];
+        self::$leftRunning[$name] = $running && $containerSettings['dontStop'] == 'yes';
+        if ($running) {
             self::backupLog("Stopping " . $container['Name'] . "... ", self::LOGLEVEL_INFO, false);
 
-            if ($containerSettings['dontStop'] == 'yes') {
+            if (self::$leftRunning[$name]) {
                 self::backupLog("NOT stopping " . $container['Name'] . " because it should be backed up WITHOUT stopping!");
                 self::$skipStartContainers[] = $container['Name'];
                 return true;
@@ -288,7 +293,7 @@ class ABHelper {
         if ($dockerStopCode != 1) {
             self::backupLog("Error while stopping container '" . $name . "'! Code: " . $dockerStopCode . " - trying 'docker stop' method", self::LOGLEVEL_WARN, true, true);
             $out = $code = null;
-            exec("docker stop " . escapeshellarg($name) . " -t 30", $out, $code);
+            exec("docker stop " . escapeshellarg($name) . " -t 30 2>&1", $out, $code);
             if ($code == 0) {
                 self::backupLog("That _seemed_ to work.");
             } else {
@@ -380,7 +385,7 @@ class ABHelper {
                     $dockerStartTry++;
                     sleep(5);
                 } else {
-                    self::backupLog("Container '" . $container['Name'] . "' did not start" . ($missing ? '' : ' after multiple tries') . ", skipping. More info in debug log", self::LOGLEVEL_ERR);
+                    self::backupLog("Container '" . $container['Name'] . "' did not start" . ($missing ? '' : ' after multiple tries') . ", skipping." . (ABCause::dockerStart($container['Name']) ?: ' More info in debug log'), self::LOGLEVEL_ERR);
                     $output = null;
                     exec("docker ps -a", $output);
                     self::backupLog(self::dump('docker ps -a', $output), self::LOGLEVEL_DEBUG);
@@ -686,6 +691,10 @@ class ABHelper {
         if ($resultcode > 0) {
             self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
 
+            if (($hint = ABVerify::changedWhileRead($output, empty(self::$leftRunning[$container['Name']]))) !== '') {
+                self::backupLog($hint); // info, not error: the failure line already sent the notification
+            }
+
             // Debug log: what still holds files open in the volumes
             foreach ($volumes as $volume) {
                 $output = null;
@@ -723,7 +732,7 @@ class ABHelper {
             }
             if ($resultcode > 0) {
                 self::backupLog("tar verification failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
-                ABVerify::explain($output, $containerSettings['dontStop'] != 'yes');
+                ABVerify::explain($output, empty(self::$leftRunning[$container['Name']]));
 
                 // Debug log: what still holds files open in the volumes, and the container's state now
                 foreach ($volumes as $volume) {
@@ -772,35 +781,40 @@ class ABHelper {
         $target  = $destination . '/' . $name;
 
         // Unraid 7.4+ streams the zip to stdout; older releases write it elsewhere and print its file name.
-        // stdout is the zip, so the script's errors go to a file of their own
+        // stdout is the zip, so errors go to a file of their own, opened first so the shell's error about $target lands there too
         $errFile = tempnam(ABSettings::$tempFolder, 'flash_backup_err_');
         $output  = $resultcode = null;
-        exec(escapeshellarg($script) . ' > ' . escapeshellarg($target) . ($errFile ? ' 2> ' . escapeshellarg($errFile) : '') . ' ' . ABSettings::$externalCmdPidCapture, $output, $resultcode);
+        exec(escapeshellarg($script) . ($errFile ? ' 2> ' . escapeshellarg($errFile) : '') . ' > ' . escapeshellarg($target) . ' ' . ABSettings::$externalCmdPidCapture, $output, $resultcode);
         $scriptSaid = $errFile ? trim((string)@file_get_contents($errFile, false, null, 0, 4096)) : '';
-        $scriptSaid = $scriptSaid === '' ? '' : " Script said: " . str_replace("\n", '; ', $scriptSaid);
+        $scriptSaid = $scriptSaid === '' ? '' : " Error output: " . str_replace("\n", '; ', $scriptSaid);
         if ($errFile) {
             @unlink($errFile);
         }
 
         if (!is_file($target)) {
-            self::backupLog("Flash backup failed: cannot write to the destination!", self::LOGLEVEL_ERR);
+            self::backupLog("Flash backup failed: cannot write to $destination!" . $scriptSaid, self::LOGLEVEL_ERR);
             return false;
         }
 
-        if (file_get_contents($target, false, null, 0, 4) === "PK\x03\x04") {
-            if ($resultcode != 0) {
-                @unlink($target);
-                self::backupLog("Flash backup failed: the flash backup script returned $resultcode!" . $scriptSaid, self::LOGLEVEL_ERR);
-                return false;
+        $isZip = file_get_contents($target, false, null, 0, 4) === "PK\x03\x04";
+        if ($resultcode != 0 && ($isZip || filesize($target) === 0)) { // a full destination can leave no byte of the zip
+            $why = ABCause::flash($resultcode, $destination);
+            @unlink($target);
+            if (self::abortRequested()) {
+                self::backupLog("The abort stopped the flash backup.");
+            } else {
+                self::backupLog("Flash backup failed: $why!" . $scriptSaid, self::LOGLEVEL_ERR);
             }
-        } else {
+            return false;
+        }
+        if (!$isZip) {
             // The file name is the last line; read only the start in case the script printed something large.
             $lines   = preg_split('/\R/', trim((string)file_get_contents($target, false, null, 0, 4096)));
             $printed = trim(end($lines));
             unlink($target);
             self::backupLog("flash backup returned: " . $printed, self::LOGLEVEL_DEBUG);
             if ($printed === '') {
-                self::backupLog("Flash backup failed: no answer from script!" . $scriptSaid, self::LOGLEVEL_ERR);
+                self::backupLog("Flash backup failed: the flash backup script wrote nothing to $destination (" . ABCause::room($destination) . ")!" . $scriptSaid, self::LOGLEVEL_ERR);
                 return false;
             }
             if (!preg_match('/\A[A-Za-z0-9_.-]+-(flash|boot)-backup-[0-9-]+\.zip\z/', $printed)) {
@@ -808,17 +822,16 @@ class ABHelper {
                 return false;
             }
 
-            $copied = copy($docroot . '/' . $printed, $destination . '/' . $printed);
+            $why = ABCause::copy($docroot . '/' . $printed, $destination . '/' . $printed);
             // Following is from Download.php
             if (($backup = readlink($docroot . '/' . $printed)) && basename($backup) === $printed) {
                 unlink($backup);
             }
             @unlink($docroot . '/' . $printed);
-            if (!$copied) {
-                self::backupLog("Copying flash backup to destination failed!", self::LOGLEVEL_ERR);
+            if ($why !== null) {
+                self::backupLog("Copying the flash backup to $destination failed: $why", self::LOGLEVEL_ERR);
                 return false;
             }
-            $name   = $printed;
             $target = $destination . '/' . $printed;
         }
 
@@ -838,12 +851,18 @@ class ABHelper {
         ABIntegrity::wrote($target);
         self::backupLog("Flash backup created!");
         if (!empty($abSettings->flashBackupCopy)) {
-            self::backupLog("Copying the flash backup to '{$abSettings->flashBackupCopy}' as well...");
-            if (!copy($target, $abSettings->flashBackupCopy . '/' . $name)) {
-                self::backupLog("Copying the flash backup to '{$abSettings->flashBackupCopy}' FAILED!", self::LOGLEVEL_ERR);
-            }
+            self::copyFlash($target, $abSettings->flashBackupCopy);
         }
         return true;
+    }
+
+    /** Copies the flash zip $target to the second folder $folder (flashBackupCopy) */
+    private static function copyFlash(string $target, string $folder): void {
+        self::backupLog("Copying the flash backup to '$folder' as well...");
+        ABCause::warnIfMemory($folder);
+        if (($why = ABCause::copy($target, $folder . '/' . basename($target))) !== null) {
+            self::backupLog("Copying the flash backup to '$folder' FAILED: $why", self::LOGLEVEL_ERR);
+        }
     }
 
     /** Starts a run: takes the run lock, clears the last run's logs, abort request and command PID, records this process; false, with a notification, when the lock file cannot be opened or another backup, restore or check holds the lock ($wait: for up to 12 hours) */

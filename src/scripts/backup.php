@@ -4,6 +4,7 @@
  * This file handles the actual backup
  */
 
+use unraid\plugins\AppdataBackup\ABCause;
 use unraid\plugins\AppdataBackup\ABHelper;
 use unraid\plugins\AppdataBackup\ABIntegrity;
 use unraid\plugins\AppdataBackup\ABRetention;
@@ -57,7 +58,7 @@ if (!ABHelper::isArrayOnline()) {
 }
 
 if (!file_exists(ABSettings::getConfigPath())) {
-    ABHelper::backupLog("There is no configfile... Hmm...", ABHelper::LOGLEVEL_ERR);
+    ABHelper::backupLog("No settings are saved yet: choose them in the Settings tab and click Save.", ABHelper::LOGLEVEL_ERR);
     goto end;
 }
 
@@ -106,7 +107,7 @@ $abDestination = ABHelper::freeSetFolder($abSettings->destination, $setTime);
 ABHelper::handlePrePostScript($abSettings->preRunScript, 'pre-run', $abDestination);
 
 if (!ABHelper::destinationUsable($abSettings->destination)) {
-    ABHelper::backupLog("Destination is unavailable or not writeable! Did you create the destination folder?", ABHelper::LOGLEVEL_ERR);
+    ABHelper::backupLog(ABCause::destination($abSettings->destination), ABHelper::LOGLEVEL_ERR);
     goto end;
 }
 
@@ -121,13 +122,14 @@ if (!$abSettings->flashOnly()) {
  * Patch the destination for further usage
  */
 ABHelper::backupLog("Backing up to: " . $abDestination);
+ABCause::warnIfMemory($abSettings->destination);
 
 if (basename($abDestination) !== 'ab_' . $setTime->format('Ymd_His')) {
     ABHelper::backupLog("A set named ab_" . $setTime->format('Ymd_His') . " already exists (was the clock set back, e.g. at the end of daylight saving time?), so this set is named " . basename($abDestination) . ".", ABHelper::LOGLEVEL_WARN);
 }
 
-if (!mkdir($abDestination)) {
-    ABHelper::backupLog("Cannot create destination folder!", ABHelper::LOGLEVEL_ERR);
+if (($why = ABCause::of(fn() => mkdir($abDestination))) !== null) {
+    ABHelper::backupLog("Cannot create the backup's folder $abDestination: $why", ABHelper::LOGLEVEL_ERR);
     goto end;
 }
 $setCreated = true;
@@ -154,6 +156,9 @@ if ($abSettings->flashOnly()) {
 
 $dockerClient     = new DockerClient();
 $allContainers    = $dockerClient->getDockerContainers();
+if (!$allContainers && !ABHelper::isDockerRunning()) {
+    ABHelper::backupLog("Docker is not running, so the run finds no containers."); // info: the lines below warn
+}
 $dockerContainers = $abSettings->scheduleContainers($allContainers);
 $missing          = $abSettings->scheduleMissing($allContainers);
 if ($missing) {
@@ -195,15 +200,14 @@ foreach (glob("/boot/config/plugins/dockerMan/templates-user/*") as $xmlFile) {
         continue;
     }
     $xmlCopy = $abDestination . '/' . basename($xmlFile);
-    if (copy($xmlFile, $xmlCopy)) {
+    if (($why = ABCause::copy($xmlFile, $xmlCopy)) === null) {
         ABIntegrity::wrote($xmlCopy);
     } else {
-        @unlink($xmlCopy); // a full disk leaves a part copy
-        $xmlNotCopied[] = basename($xmlFile);
+        $xmlNotCopied[basename($xmlFile)] = $why;
     }
 }
 if ($xmlNotCopied) { // one warning: one cause, such as a full disk, usually fails them all
-    ABHelper::backupLog("Could not copy " . count($xmlNotCopied) . " container template(s) into the backup, so it has no copy of them: " . implode(', ', $xmlNotCopied), ABHelper::LOGLEVEL_WARN);
+    ABHelper::backupLog("Could not copy " . count($xmlNotCopied) . " container template(s) into the backup, so it has no copy of them: " . implode(', ', array_keys($xmlNotCopied)) . '. Last error: ' . end($xmlNotCopied), ABHelper::LOGLEVEL_WARN);
 }
 
 if (ABHelper::abortRequested()) {
