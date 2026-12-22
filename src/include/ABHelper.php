@@ -12,6 +12,7 @@ require_once __DIR__ . '/ABTemplate.php';
 require_once __DIR__ . '/ABUpdate.php';
 require_once __DIR__ . '/ABCause.php';
 require_once __DIR__ . '/ABCompose.php';
+require_once __DIR__ . '/ABMounts.php';
 
 /**
  * This is a helper class for some useful things
@@ -526,16 +527,16 @@ class ABHelper {
     public static function backupPlan($container) {
         global $abSettings;
 
-        self::backupLog(self::dump("Backup {$container['Name']} - Container Volumeinfo", $container['Volumes'] ?? []), self::LOGLEVEL_DEBUG);
-
-        $volumes = self::getContainerVolumes($container);
-
         $containerSettings = $abSettings->getContainerSpecificSettings($container['Name']);
 
         if ($containerSettings['skipBackup'] == 'yes') {
             self::backupLog("Should NOT backup this container at all. Only include it in stop/start. Skipping backup...");
             return null;
         }
+
+        self::backupLog(self::dump("Backup {$container['Name']} - Container Volumeinfo", [...($container['Volumes'] ?? []), ...ABMounts::of($container['Name'])]), self::LOGLEVEL_DEBUG);
+
+        $volumes = self::getContainerVolumes($container);
 
         $external = array_filter($volumes, fn($volume) => !self::isVolumeWithinAppdata($volume));
         if ($external && $containerSettings['backupExtVolumes'] == 'no') {
@@ -551,7 +552,7 @@ class ABHelper {
         ];
         // getContainerVolumes already dropped an excluded volume; tar needs its path only to cut it out of a volume around it.
         // Host folders only: a rootfs mapping ("/" trims to '') would contain every path, a named Docker volume none.
-        $mapped = array_values(array_filter(array_map(fn($volume) => rtrim(explode(':', $volume)[0], '/'), $container['Volumes'] ?? []), fn($path) => str_starts_with($path, '/')));
+        $mapped = array_values(array_filter(array_map(fn($source) => rtrim($source, '/'), ABMounts::sources($container)), fn($path) => str_starts_with($path, '/')));
         if (!empty($containerSettings['exclude'])) {
             self::backupLog("Container got excludes! " . implode(", ", $containerSettings['exclude']), self::LOGLEVEL_DEBUG);
             foreach ($containerSettings['exclude'] as $exclude) {
@@ -635,6 +636,9 @@ class ABHelper {
         $containerSettings = $abSettings->getContainerSpecificSettings($container['Name']);
 
         if (empty($volumes)) {
+            if (in_array($container['Name'], ABMounts::$unread, true)) {
+                return false; // ABMounts logged why
+            }
             self::backupLog($container['Name'] . " does not have any volume to back up! Skipping. Please consider ignoring this container.", self::LOGLEVEL_WARN);
             return true;
         }
@@ -803,7 +807,7 @@ class ABHelper {
             if (self::abortRequested()) {
                 self::backupLog("The abort stopped the flash backup.");
             } else {
-                self::backupLog("Flash backup failed: $why!" . $scriptSaid, self::LOGLEVEL_ERR);
+                self::backupLog("Flash backup failed: $why" . $scriptSaid, self::LOGLEVEL_ERR);
             }
             return false;
         }
@@ -940,8 +944,8 @@ class ABHelper {
 
         $volumes  = [];
         $excluded = [];
-        foreach ($container['Volumes'] ?? [] as $volume) {
-            $hostPath = rtrim(explode(":", $volume)[0], '/');
+        foreach (ABMounts::sources($container) as $source) {
+            $hostPath = rtrim($source, '/');
             if (empty($hostPath)) {
                 self::backupLog("This volume is empty (rootfs mapped??)! Ignoring.", self::LOGLEVEL_DEBUG);
                 continue;
