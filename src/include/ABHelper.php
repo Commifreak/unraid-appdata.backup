@@ -620,7 +620,7 @@ class ABHelper {
      * @param $container array
      * @param $destination string The generated backup folder for this backup run
      * @param $plan array|null|false From backupPlan(); false works it out here
-     * @return bool
+     * @return bool false when the backup failed or may lack a folder
      */
     public static function backupContainer($container, $destination, $plan = false) {
         global $abSettings, $dockerClient;
@@ -634,9 +634,10 @@ class ABHelper {
         $volumes           = $plan['volumes'];
         $tarExcludes       = $plan['tarExcludes'];
         $containerSettings = $abSettings->getContainerSpecificSettings($container['Name']);
+        $whole             = !in_array($container['Name'], ABMounts::$unread, true); // false: the archive is still made, but it may lack a folder
 
         if (empty($volumes)) {
-            if (in_array($container['Name'], ABMounts::$unread, true)) {
+            if (!$whole) {
                 return false; // ABMounts logged why
             }
             self::backupLog($container['Name'] . " does not have any volume to back up! Skipping. Please consider ignoring this container.", self::LOGLEVEL_WARN);
@@ -707,7 +708,7 @@ class ABHelper {
             }
 
             ABIntegrity::$unverified[] = basename($destination); // kept despite the failure, so it gets no checksum
-            return $containerSettings['ignoreBackupErrors'] == 'yes';
+            return $whole && $containerSettings['ignoreBackupErrors'] == 'yes';
         }
 
         $size    = filesize($destination);
@@ -752,7 +753,7 @@ class ABHelper {
                     }
                 }
                 ABIntegrity::$unverified[] = basename($destination); // kept despite the failure, so it gets no checksum
-                return $containerSettings['ignoreBackupErrors'] == 'yes';
+                return $whole && $containerSettings['ignoreBackupErrors'] == 'yes';
             } else {
                 self::backupLog("Verified (took " . self::took(time() - $tarVerifyTimer) . ")");
             }
@@ -761,7 +762,7 @@ class ABHelper {
             self::backupLog("Skipping verification for this container because it's not wanted!", self::LOGLEVEL_WARN);
             ABIntegrity::$unverified[] = basename($destination);
         }
-        return true;
+        return $whole;
     }
 
     /**

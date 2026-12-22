@@ -10,7 +10,7 @@ class ABMounts {
     /** Container => what of() found, so a page's tabs and a run's plan ask Docker once */
     private static array $read = [];
 
-    /** Names of the containers whose Mounts could not be read: their backup may lack a folder */
+    /** Names of the containers whose Mounts could not be read: ABHelper::backupContainer() counts their backup as failed */
     public static array $unread = [];
 
     /** Every host path and Docker volume name in $container's Volumes and Mounts, as it was typed */
@@ -18,7 +18,7 @@ class ABMounts {
         return [...array_map(fn($volume) => explode(':', $volume)[0], $container['Volumes'] ?? []), ...self::of($container['Name'])];
     }
 
-    /** The folders and named Docker volumes given to $name as Mounts; [] and a failed run when Docker cannot be read or no longer has it */
+    /** The folders and named Docker volumes given to $name as Mounts; [] and an error in the log when Docker cannot be read or no longer has it */
     public static function of(string $name): array {
         return self::$read[$name] ??= self::read($name);
     }
@@ -27,8 +27,7 @@ class ABMounts {
         $ct = ABHelper::inspect($name); // by name: the run can recreate a container, which changes its Id (ABNetDeps)
         if (!$ct) {
             ABHelper::backupLog("This container's Docker mounts could not be read, so a folder given to it that way is not backed up!", ABHelper::LOGLEVEL_ERR);
-            ABHelper::$errorOccured = true; // the set may lack a folder, so retention must keep the older ones
-            self::$unread[]         = $name;
+            self::$unread[] = $name;
             return [];
         }
         // HostConfig's, not the top-level Mounts: those also hold the folders of other containers (--volumes-from)

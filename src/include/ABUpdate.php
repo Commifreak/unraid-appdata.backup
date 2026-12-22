@@ -17,7 +17,7 @@ class ABUpdate {
         if (!in_array($name, $dockerUpdateList)) {
             return;
         }
-        if (!$backedUp || in_array($name, ABMounts::$unread, true)) {
+        if (!$backedUp) {
             ABHelper::backupLog("Not updating $name: its backup failed, so there would be no fresh backup to go back to.", ABHelper::LOGLEVEL_WARN);
             return;
         }
