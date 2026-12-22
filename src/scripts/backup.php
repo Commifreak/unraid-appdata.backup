@@ -13,6 +13,7 @@ use unraid\plugins\AppdataBackup\ABSettings;
 use unraid\plugins\AppdataBackup\ABStatus;
 use unraid\plugins\AppdataBackup\ABSnapshot;
 use unraid\plugins\AppdataBackup\ABSteps;
+use unraid\plugins\AppdataBackup\ABTemplate;
 
 // CLI only: nginx runs any .php under the plugin folder for a logged-in GET.
 if (PHP_SAPI !== 'cli') {
@@ -233,7 +234,11 @@ foreach ($dockerContainers as $container) { // Use unraids docker container list
      */
     ABHelper::backupLog(ABHelper::dump($container['Name'] . ' specific settings', $containerSettings), ABHelper::LOGLEVEL_DEBUG);
 
-    if ($containerSettings['skip'] == 'no' && $containerSettings['updateContainer'] == 'yes') {
+    $wantsUpdate = $containerSettings['skip'] == 'no' && $containerSettings['updateContainer'] == 'yes';
+    if ($wantsUpdate && ABTemplate::template($container['Name']) === null) {
+        // Up to 7.0 Unraid lists updates for these too, and update_container would put the container of an old template with that name in its place
+        ABHelper::backupLog("Auto-Update for '{$container['Name']}' is enabled, but Unraid cannot update it, as it has no Unraid template. Update it where it was made, such as in Docker Compose.");
+    } elseif ($wantsUpdate) {
 
         if (!isset($allInfo)) {
             ABHelper::backupLog("Requesting docker template meta...", ABHelper::LOGLEVEL_DEBUG);

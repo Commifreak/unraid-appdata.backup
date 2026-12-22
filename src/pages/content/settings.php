@@ -627,7 +627,7 @@ if (($code ?? 0) != 0) {
         </dd>
     </dl>
     <blockquote class='inline_help'>
-        <p>Default for every container: if an update is available, it's installed right after that container's backup. Each container can override this.</p>
+        <p>Default for every container: if an update is available, it's installed right after that container's backup. Each container can override this. Only containers with an Unraid template can be updated, so not the ones made with Docker Compose or <code>docker run</code>.</p>
     </blockquote>
 
     <dl data-ab-flash-off>
