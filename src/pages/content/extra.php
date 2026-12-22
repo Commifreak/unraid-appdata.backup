@@ -159,7 +159,7 @@ foreach (['extVolumes', 'skipBackup'] as $key) {
     $extraHelp[$key] = $containerHelp[$key] . ' <b>Same as Settings tab</b> uses this container\'s setting on the Settings tab.';
 }
 // Use standard: this tab's Container defaults, which are 'Same as Settings tab' unless set (ABSettings::EXTRA_DEFAULTS)
-$extraHelp['update']       = 'If an update is available, installs it right after this container\'s backup in this schedule. <b>Use standard</b> follows this tab\'s <b>Update containers after backup?</b>';
+$extraHelp['update']       = 'If an update is available, installs it right after this container\'s backup in this schedule. <b>Use standard</b> follows this tab\'s <b>Update containers after backup?</b> Needs an Unraid template.';
 $extraHelp['verify']       = 'Overrides this tab\'s <b>Verify Backup?</b> for this container.';
 $extraHelp['ignoreErrors'] = 'Overrides this tab\'s <b>Ignore errors during backup?</b> for this container.';
 $extraHelp['dontStop']     = 'Leaves this container running while this schedule backs it up; risky for databases. <b>Use standard</b> follows this tab\'s <b>Skip stopping of containers?</b>';

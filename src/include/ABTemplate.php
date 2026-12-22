@@ -19,6 +19,16 @@ class ABTemplate {
         return $xml !== false && (string)$xml->Name === $name ? $xml : null; // getUserTemplate matches with ==, so '01' can find the one of '001'
     }
 
+    /** Whether update_container cannot update $name: made another way, or its template is gone. False too when Docker could not be read. Without Unraid's label, which 6.10 began to set, the template tells */
+    public static function madeElsewhere(string $name): bool {
+        $ct = ABHelper::inspect($name);
+        if (!is_array($ct)) {
+            return false;
+        }
+        $labels = $ct['Config']['Labels'] ?? [];
+        return ABCompose::made($labels) || ($labels['net.unraid.docker.managed'] ?? 'dockerman') !== 'dockerman' || !(new \DockerTemplates())->getUserTemplate($name);
+    }
+
     /** The network mode that decides whether $xml puts its container on another container's network: Extra Parameters' --net (first, as xmlToCommand), else the Network field on Unraid 7.0 and later; '' for neither, or when the run cannot tell */
     public static function containerNetworkMode(\SimpleXMLElement $xml): string {
         return self::extraNetwork((string)$xml->ExtraParams) ?? self::networkField($xml);

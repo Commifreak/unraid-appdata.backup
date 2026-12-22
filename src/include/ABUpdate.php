@@ -99,7 +99,7 @@ class ABUpdate {
     private static function report($name, $resultcode, $before, $after, $upToDate) {
         global $abSettings;
         if (self::untouched($resultcode, $before, $after)) {
-            ABHelper::backupLog("Updating '$name' failed: update_container left it untouched " . self::ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", ABHelper::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
+            ABHelper::backupLog("Updating '$name' failed: update_container left it untouched " . self::ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached.", ABHelper::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled.");
             return;
         }
         if ($resultcode != 0) {

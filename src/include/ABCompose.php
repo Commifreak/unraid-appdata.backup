@@ -26,6 +26,7 @@ class ABCompose {
             ABHelper::backupLog("Docker's container list could not be read, so this run does not keep Compose stacks together.", ABHelper::LOGLEVEL_WARN);
             return false;
         }
+        $containers      = array_filter($containers, [self::class, 'made']);
         self::$dependsOn = self::links($containers);
         $oneByOne        = $abSettings->backupMethod === 'oneAfterTheOther'; // with Stop all, the order alone is enough
         self::$stackOf   = $oneByOne ? self::stacks(array_map(fn($labels) => $labels[self::LABEL . 'project'] ?? '', $containers)) : [];
@@ -33,6 +34,11 @@ class ABCompose {
             ABHelper::backupLog("Keep Compose stacks together? is Yes, but Docker has no container whose depends_on names another one" . ($oneByOne ? ", and this run has no stack to group" : '') . ", so the container order stays as it is.");
         }
         return self::$dependsOn || self::$stackOf;
+    }
+
+    /** Whether Compose made the container with $labels. Its project and service do not tell: docker compose build writes both into an image, for whatever runs it */
+    public static function made(array $labels): bool {
+        return isset($labels[self::LABEL . 'container-number']);
     }
 
     /** Every container's depends_on as container => the containers it starts after, read from $containers' labels */

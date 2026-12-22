@@ -235,9 +235,9 @@ foreach ($dockerContainers as $container) { // Use unraids docker container list
     ABHelper::backupLog(ABHelper::dump($container['Name'] . ' specific settings', $containerSettings), ABHelper::LOGLEVEL_DEBUG);
 
     $wantsUpdate = $containerSettings['skip'] == 'no' && $containerSettings['updateContainer'] == 'yes';
-    if ($wantsUpdate && ABTemplate::template($container['Name']) === null) {
+    if ($wantsUpdate && ABTemplate::madeElsewhere($container['Name'])) {
         // Up to 7.0 Unraid lists updates for these too, and update_container would put the container of an old template with that name in its place
-        ABHelper::backupLog("Auto-Update for '{$container['Name']}' is enabled, but Unraid cannot update it, as it has no Unraid template. Update it where it was made, such as in Docker Compose.");
+        ABHelper::backupLog("Auto-Update for '{$container['Name']}' is enabled, but Unraid cannot update it, as it has no Unraid template of its own. Update it where it was made, such as in Docker Compose.");
     } elseif ($wantsUpdate) {
 
         if (!isset($allInfo)) {

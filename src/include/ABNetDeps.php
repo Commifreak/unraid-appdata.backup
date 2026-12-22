@@ -459,10 +459,16 @@ class ABNetDeps {
             ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab" . self::andThen($dependent, self::containers()) . '.', ABHelper::LOGLEVEL_ERR); // down or on the old network either way: an error notifies under Errors only too
             return false;
         }
-        $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
+        $hint = $tip && self::groupWouldHelp($dependent, $network) ? self::groupTip($dependent, $network) : '';
         ABHelper::backupLog("Restarted '$dependent': it uses the network of '$network', which just restarted.$hint");
         self::waitDelay($dependent);
         return true;
+    }
+
+    /** Names the whole Compose stack too, as one only partly in a group set by hand is not kept together (ABCompose::stacks) */
+    private static function groupTip(string $dependent, string $network): string {
+        $stacks = array_unique(array_filter([ABCompose::stackOf($dependent), ABCompose::stackOf($network)]));
+        return " To skip this restart, put '$dependent' and '$network' in one group" . ($stacks ? ", with the rest of '" . implode("' and '", $stacks) . "'" : '') . '.';
     }
 
     /** $name's autostart delay, as after the run's own starts */
