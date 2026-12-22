@@ -66,13 +66,14 @@ class ABCompose {
         $groupOf = array_filter($groupOf, fn($name) => $abSettings->getContainerSpecificSettings((string)$name)['skip'] !== 'yes', ARRAY_FILTER_USE_KEY);
         $groupOf = array_map(fn($group) => "__grp__$group", $groupOf);
         $ordered = $done = [];
-        $visit   = function (string $unit) use (&$visit, &$ordered, &$done, $units, $groupOf) {
+        $visit   = function (string $unit, string $from = '') use (&$visit, &$ordered, &$done, $units, $groupOf) {
             $done[$unit] = false; // begun
+            $from        = isset($units[$unit]) ? $unit : $from; // the last one of the run on the way here
             $needs       = self::needs($unit, $groupOf);
             foreach (array_keys(array_intersect_key($units, $needs) + $needs) as $needed) { // in $sorted's order; one outside the run is only passed through
                 if (!isset($done[$needed])) {
-                    $visit((string)$needed);
-                } elseif (!$done[$needed]) {
+                    $visit((string)$needed, $from);
+                } elseif (!$done[$needed] && (string)$needed !== $from) { // back to $from itself, through one outside the run: nothing to order
                     self::$loops[self::label($unit) . ' to ' . self::label((string)$needed)] = true;
                 }
             }
@@ -109,7 +110,7 @@ class ABCompose {
         global $abSettings;
         $names = array_map(fn($ct) => $ct['isGroup'] ? "group '{$ct['Name']}' (" . implode(', ', array_column(ABHelper::groupMembers($ct['Name']), 'Name')) . ')' : $ct['Name'], $sorted);
         if (self::$loops) {
-            ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', array_keys(self::$loops)) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it is in no group, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
+            ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', array_keys(self::$loops)) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it already is, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
         }
         $how = $abSettings->backupMethod === 'oneAfterTheOther' ? 'one at a time, from the last to the first; inside a group they start in this order' : 'they start in this order and stop in reverse';
         ABHelper::backupLog("Container order, following Compose depends_on ($how): " . implode(', ', $names));
