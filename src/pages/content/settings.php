@@ -853,7 +853,7 @@ HTML;
     </dl>
 
     <blockquote class='inline_help'>
-        <p>Runs the selected script AFTER the backup is done (before containers would start, unless snapshots let them start earlier). Sent arguments: <code>post-backup</code>,
+        <p>Runs the selected script once, after the last container's backup. With <b>Stop all containers</b> the ones it stopped are still down then, unless snapshots let them start earlier. Sent arguments: <code>post-backup</code>,
             <code>destination path</code></p>
     </blockquote>
 

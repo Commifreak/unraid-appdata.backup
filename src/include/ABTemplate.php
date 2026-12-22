@@ -19,11 +19,11 @@ class ABTemplate {
         return $xml !== false && (string)$xml->Name === $name ? $xml : null; // getUserTemplate matches with ==, so '01' can find the one of '001'
     }
 
-    /** Whether update_container cannot update $name: made another way, or its template is gone. False too when Docker could not be read. Without Unraid's label, which 6.10 began to set, the template tells */
-    public static function madeElsewhere(string $name): bool {
+    /** Whether update_container cannot update $name: made another way, or its template is gone; null when Docker could not be read. Without Unraid's label, which 6.10 began to set, the template tells */
+    public static function madeElsewhere(string $name): ?bool {
         $ct = ABHelper::inspect($name);
-        if (!is_array($ct)) {
-            return false;
+        if (!$ct) {
+            return $ct === null ? false : null; // null from inspect: Docker no longer has it
         }
         $labels = $ct['Config']['Labels'] ?? [];
         return ABCompose::made($labels) || ($labels['net.unraid.docker.managed'] ?? 'dockerman') !== 'dockerman' || !(new \DockerTemplates())->getUserTemplate($name);
