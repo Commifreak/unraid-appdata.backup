@@ -627,7 +627,7 @@ if (($code ?? 0) != 0) {
         </dd>
     </dl>
     <blockquote class='inline_help'>
-        <p>Default for every container: if an update is available, it's installed right after that container's backup. Each container can override this.</p>
+        <p>Default for every container: if an update is available, it's installed right after that container's backup. Each container can override this. Only containers with an Unraid template can be updated, so not the ones made with Docker Compose or <code>docker run</code>.</p>
     </blockquote>
 
     <dl data-ab-flash-off>
@@ -666,7 +666,7 @@ if (($code ?? 0) != 0) {
                 'volumes' => 'This container\'s volume mappings; click one to add it to the exclusions. Folder icon: inside an appdata source, always backed up. Arrow icon: external, backed up only with <b>Save external volumes?</b>',
                 'group' => 'Containers in the same group are stopped, backed up and started as one unit, in the group\'s own order. Type a new name to create a group; the <a href="https://forums.unraid.net/topic/137710-plugin-appdatabackup/?do=findComment&amp;comment=1250363" target="_blank">forum hints</a> have examples.',
                 'extVolumes' => 'Also backs up this container\'s volumes outside your appdata sources (arrow icon). With No they\'re left out, and the log lists which.',
-                'update' => 'If an update is available, installs it right after this container\'s backup. <b>Use standard</b> follows <b>Update containers after backup?</b>',
+                'update' => 'If an update is available, installs it right after this container\'s backup. <b>Use standard</b> follows <b>Update containers after backup?</b> Needs an Unraid template.',
                 'exclude' => 'Left out of this container\'s archive: one path or pattern per line, such as <code>/mnt/user/appdata/plex/Cache</code> or <code>*.log</code>. Write paths the way the volume is mapped (<code>/mnt/cache/…</code> or <code>/mnt/user/…</code>). Listing a whole volume leaves that volume out.',
                 'skipBackup' => 'Stops and starts this container with the others but doesn\'t back it up, for a container that has to be down while the others are backed up. With <b>Skip stopping of container?</b> on, it isn\'t stopped either.',
                 'verify' => 'Overrides <b>Verify Backup?</b> in Advanced settings for this container. With No its archive isn\'t checked and gets no checksum.',
@@ -696,16 +696,16 @@ if (($code ?? 0) != 0) {
                 <p>By default the backup uses the list below: drag containers in it to change the order. With <b>Docker tab order</b> it follows the order of the Docker tab instead, so drag containers there; the list here is kept but not used. The list shows the order that applies.</p>
             </blockquote>
             <dl>
-                <dt><b>Follow Compose depends_on?</b></dt>
+                <dt><b>Keep Compose stacks together?</b></dt>
                 <dd><select id="composeOrder" name="composeOrder" data-setting="<?= htmlspecialchars($abSettings->composeOrder) ?>">
                         <option value="no">No</option>
                         <option value="yes">Yes</option>
                     </select></dd>
             </dl>
             <blockquote class='inline_help'>
-                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, that only holds inside a group, so put the whole stack in one (<b>Member of group</b>). Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
+                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, that only holds inside a group, so each stack is one group for the run: all of it is down until its last container is backed up, or only while it stops and starts if <b>Use snapshots</b> works for all its data. A stack with a container in a group you set stays as you set it, so put all of the stack in that group, or none of it. Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
             </blockquote>
-            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. The run's log shows the order it used.</p>
+            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other, unless one is in a group you set. The run's log shows the order it used.</p>
             <?php
             /**
              * Each list item carries its place in both orders, so switching "Order from" re-sorts the list without
@@ -853,7 +853,7 @@ HTML;
     </dl>
 
     <blockquote class='inline_help'>
-        <p>Runs the selected script AFTER the backup is done (before containers would start, unless snapshots let them start earlier). Sent arguments: <code>post-backup</code>,
+        <p>Runs the selected script once, after the last container's backup. With <b>Stop all containers</b> the ones it stopped are still down then, unless snapshots let them start earlier. Sent arguments: <code>post-backup</code>,
             <code>destination path</code></p>
     </blockquote>
 

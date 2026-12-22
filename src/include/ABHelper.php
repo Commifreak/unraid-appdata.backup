@@ -171,7 +171,7 @@ class ABHelper {
 
         $sectionString = '';
         foreach (self::$currentContainerName as $value) {
-            if (empty($value)) {
+            if ((string)$value === '') {
                 continue;
             }
             $sectionString .= "[$value]";
@@ -497,10 +497,8 @@ class ABHelper {
             $_containers = $_containers + $appendinggroups;
         }
 
-        if ($useUnraid) {
-            // A group sits where its first member is in the Docker tab order
-            $order = array_map(fn($name) => isset($memberGroup[$name]) ? '__grp__' . $memberGroup[$name] : $name, $unraid);
-        }
+        // A group sits where its first member is in the Docker tab order; a stack in the saved list too, which has no place for it
+        $order = array_map(fn($name) => isset($memberGroup[$name]) && ($useUnraid || ABCompose::isStack($memberGroup[$name])) ? '__grp__' . $memberGroup[$name] : $name, $useUnraid ? $unraid : $order);
         $sortedContainers = [];
         foreach ($order as $name) {
             if (isset($_containers[$name])) {
@@ -1278,7 +1276,9 @@ class ABHelper {
                     return false;
                 }
 
-                self::handlePrePostScript($abSettings->postBackupScript, 'post-backup', $abDestination);
+                if ($top) { // a group's run is not the end of the backup
+                    self::handlePrePostScript($abSettings->postBackupScript, 'post-backup', $abDestination);
+                }
 
                 if (self::abortRequested()) {
                     return false;
@@ -1398,10 +1398,11 @@ class ABHelper {
         return false;
     }
 
-    /** $group's members in the run's containers ($dockerContainers), in the group's start order ($reverse: reversed); with $removeSkipped, not the Skip? Yes ones. Only for a group sortContainers listed: a name that is no group gets every container, or none */
+    /** $group's members in the run's containers ($dockerContainers), in the group's start order, a stack's from the saved list ($reverse: reversed); with $removeSkipped, not the Skip? Yes ones. Only for a group sortContainers listed: a name that is no group gets every container, or none */
     public static function groupMembers(string $group, bool $reverse = false, bool $removeSkipped = true): array {
         global $dockerContainers, $abSettings;
-        return self::sortContainers($dockerContainers ?: [], $abSettings->containerGroupOrder[$group] ?? [], $reverse, $removeSkipped, $abSettings->getContainerGroups($group));
+        $order = ABCompose::isStack($group) ? $abSettings->containerOrder : $abSettings->containerGroupOrder[$group] ?? [];
+        return self::sortContainers($dockerContainers ?: [], $order, $reverse, $removeSkipped, $abSettings->getContainerGroups($group));
     }
 
     public static function setCurrentContainerName($container, $remove = false) {

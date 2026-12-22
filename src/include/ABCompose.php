@@ -4,7 +4,7 @@ namespace unraid\plugins\AppdataBackup;
 
 require_once __DIR__ . '/ABHelper.php';
 
-/** The start order Docker Compose's depends_on asks for, read from the labels Compose puts on its containers */
+/** What a run does for Docker Compose stacks, read from the labels Compose puts on its containers: the start order depends_on asks for, and the groups that keep stacks together */
 class ABCompose {
 
     private const LABEL = 'com.docker.compose.';
@@ -12,40 +12,93 @@ class ABCompose {
     /** Container => the containers it depends on. Empty until load(): the pages, and a run with the setting off, keep their order */
     private static array $dependsOn = [];
 
+    /** Container => the group that keeps its stack together for this run (stacks()); empty as $dependsOn is */
+    private static array $stackOf = [];
+
     /** The links inOrder() could not follow, as text => true, for logOrder() */
     private static array $loops = [];
 
-    /** Reads every container's depends_on, of the ones outside the run too: they can link two inside it. False when there is none to follow, which it logs */
+    /** Reads the run's stacks and every container's depends_on, of the ones outside the run too: they can link two inside it. False when there is nothing to do, which it logs */
     public static function load(): bool {
-        global $allContainers;
+        global $abSettings;
         $containers = ABSettings::dockerLabels();
         if ($containers === null) {
-            ABHelper::backupLog("Docker's container list could not be read, so this run does not follow Compose depends_on.", ABHelper::LOGLEVEL_WARN);
+            ABHelper::backupLog("Docker's container list could not be read, so Keep Compose stacks together? has no effect on this run: the container order stays as it is.", ABHelper::LOGLEVEL_WARN);
             return false;
         }
+        $containers      = array_filter($containers, [self::class, 'made']);
+        self::$dependsOn = self::links($containers);
+        $oneByOne        = $abSettings->backupMethod === 'oneAfterTheOther'; // with Stop all, the order alone is enough
+        self::$stackOf   = $oneByOne ? self::stacks(array_map(fn($labels) => $labels[self::LABEL . 'project'] ?? '', $containers)) : [];
+        if (!self::$dependsOn && !self::$stackOf) {
+            ABHelper::backupLog("Keep Compose stacks together? is Yes, but Docker has no container whose depends_on names another one" . ($oneByOne ? ", and this run has no stack to group" : '') . ", so the container order stays as it is.");
+        }
+        return self::$dependsOn || self::$stackOf;
+    }
+
+    /** Whether Compose made the container with $labels. Its project and service do not tell: docker compose build writes both into an image, for whatever runs it */
+    public static function made(array $labels): bool {
+        return isset($labels[self::LABEL . 'container-number']);
+    }
+
+    /** Every container's depends_on as container => the containers it starts after, read from $containers' labels */
+    private static function links(array $containers): array {
+        global $allContainers;
         $services = [];
         foreach ($containers as $name => $labels) {
             if (isset($labels[self::LABEL . 'service'])) {
                 $services[$labels[self::LABEL . 'project'] ?? ''][$labels[self::LABEL . 'service']][] = (string)$name; // a scaled service has several
             }
         }
-        $networks        = array_map([ABNetDeps::class, 'networkMode'], array_column($allContainers, null, 'Name'));
-        self::$dependsOn = [];
+        $networks  = array_map([ABNetDeps::class, 'networkMode'], array_column($allContainers, null, 'Name'));
+        $dependsOn = [];
         foreach ($containers as $name => $labels) {
             $stack = $services[$labels[self::LABEL . 'project'] ?? ''] ?? [];
             foreach (explode(',', $labels[self::LABEL . 'depends_on'] ?? '') as $entry) {
                 foreach ($stack[explode(':', $entry)[0]] ?? [] as $needed) { // service:condition:restart; older Compose leaves out the last one or two
                     // $needed itself only starts after the container whose network it uses, and so on down the chain: ABNetDeps::holdStart()
-                    for ($on = $needed; $on !== null && !in_array($on, self::$dependsOn[$name] ?? [], true); $on = $networks[$on] ?? null) {
-                        self::$dependsOn[$name][] = $on;
+                    for ($on = $needed; $on !== null && !in_array($on, $dependsOn[$name] ?? [], true); $on = $networks[$on] ?? null) {
+                        $dependsOn[$name][] = $on;
                     }
                 }
             }
         }
-        if (!self::$dependsOn) {
-            ABHelper::backupLog("Follow Compose depends_on? is Yes, but Docker has no container whose depends_on names another one, so the container order stays as it is.");
+        return $dependsOn;
+    }
+
+    /**
+     * The run's containers as container => group: one group for each stack it backs up two or more of. A stack with a container in a group set by hand stays as it was set
+     * @param array $projectOf container => its Compose project, '' for none
+     */
+    private static function stacks(array $projectOf): array {
+        global $dockerContainers, $abSettings;
+        $stacks = [];
+        foreach (array_column($dockerContainers, 'Name') as $name) {
+            $settings = $abSettings->getContainerSpecificSettings($name);
+            if (($projectOf[$name] ?? '') !== '' && $settings['skip'] !== 'yes') {
+                $stacks[$projectOf[$name]][$name] = $settings['group'];
+            }
         }
-        return (bool)self::$dependsOn;
+        $stackOf = [];
+        foreach ($stacks as $project => $groups) {
+            $byHand = array_filter($groups, fn($group) => $group !== '');
+            if (!$byHand && count($groups) > 1) {
+                $stackOf += array_fill_keys(array_keys($groups), "$project (Compose)"); // no typed group has this name: groupName() keeps word characters only
+            } elseif ($byHand && count(array_unique($groups)) > 1) {
+                ABHelper::backupLog("The Compose stack '$project' is not kept together, because '" . key($byHand) . "' is in the group '" . current($byHand) . "'. Put the whole stack in one group, or none of it.");
+            }
+        }
+        return $stackOf;
+    }
+
+    /** The group that keeps $name's stack together for this run, '' for none */
+    public static function stackOf(string $name): string {
+        return self::$stackOf[$name] ?? '';
+    }
+
+    /** Whether $group is one that stacks() made, so no saved order names it */
+    public static function isStack(string $group): bool {
+        return in_array($group, self::$stackOf, true);
     }
 
     /**
@@ -113,8 +166,8 @@ class ABCompose {
             ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', array_keys(self::$loops)) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it already is, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
         }
         $how = "containers start again in this order, one on another container's network after that one"; // ABNetDeps::holdStart()
-        $how = $abSettings->backupMethod === 'oneAfterTheOther' ? "one at a time, from the last to the first; inside a group, $how" : "$how; they stop in reverse";
-        ABHelper::backupLog("Container order, following Compose depends_on ($how): " . implode(', ', $names));
+        $how = $abSettings->backupMethod === 'oneAfterTheOther' ? "one at a time, from the last to the first, a group as one: its $how" : "$how; they stop in reverse";
+        ABHelper::backupLog("Container order, with Keep Compose stacks together? on Yes ($how): " . implode(', ', $names));
     }
 
     /** How the log names a unit of inOrder() */

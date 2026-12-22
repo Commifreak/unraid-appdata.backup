@@ -172,7 +172,7 @@ class ABSettings {
     public array $containerSettings = [];
     /** 'custom' (also any value but 'unraid') starts containers in the saved containerOrder list; 'unraid' in the Docker tab's order */
     public string $containerOrderMode = 'custom';
-    /** 'yes' moves Compose containers after the ones they depend on, whichever order containerOrderMode picks (ABCompose) */
+    /** 'yes' starts Compose containers after the ones they depend on, whichever order containerOrderMode picks, and keeps stacks together as groups when containers are backed up one at a time (ABCompose) */
     public string $composeOrder = 'no';
     public array $containerOrder = [];
     public array $containerGroupOrder = [];
@@ -678,7 +678,8 @@ class ABSettings {
             }
         }
 
-        $settings['group'] = self::groupName($settings['group']);
+        $group             = self::groupName($this->containerSettings[$name]['group'] ?? ''); // as saved: '0' is a name, and empty() above took it for none
+        $settings['group'] = $group !== '' ? $group : ABCompose::stackOf((string)$name);
 
         return $settings;
     }
@@ -698,11 +699,11 @@ class ABSettings {
         foreach ($this->containerSettings as $container => $setting) {
             $containersettings = $this->getContainerSpecificSettings($container);
             $group             = $containersettings['group'];
-            if (!empty($group)) {
+            if ($group !== '') {
                 $groups[$group][] = $container;
             }
         }
-        if (!empty($filter) && isset($groups[$filter])) {
+        if ($filter !== false && isset($groups[$filter])) {
             return $groups[$filter];
         }
         return $groups;
@@ -813,7 +814,7 @@ class ABSettings {
             'Destination' => $run->destination,
             'Retention'   => ABRetention::describe($run),
             'Containers'  => $this->extraContainers ? implode(', ', $this->extraContainers) : 'none',
-            'Start order' => ($this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab')) . ($this->composeOrder === 'yes' ? ', then Compose depends_on' : ''),
+            'Start order' => ($this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab')) . ($this->composeOrder !== 'yes' ? '' : ($run->backupMethod === 'oneAfterTheOther' ? ', Compose stacks together' : ', then Compose depends_on')),
         ];
         foreach (self::EXTRA_SAME_AS as $mainKey => $extraKey) {
             $value                     = (string)$run->$mainKey;

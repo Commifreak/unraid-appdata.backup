@@ -159,7 +159,7 @@ foreach (['extVolumes', 'skipBackup'] as $key) {
     $extraHelp[$key] = $containerHelp[$key] . ' <b>Same as Settings tab</b> uses this container\'s setting on the Settings tab.';
 }
 // Use standard: this tab's Container defaults, which are 'Same as Settings tab' unless set (ABSettings::EXTRA_DEFAULTS)
-$extraHelp['update']       = 'If an update is available, installs it right after this container\'s backup in this schedule. <b>Use standard</b> follows this tab\'s <b>Update containers after backup?</b>';
+$extraHelp['update']       = 'If an update is available, installs it right after this container\'s backup in this schedule. <b>Use standard</b> follows this tab\'s <b>Update containers after backup?</b> Needs an Unraid template.';
 $extraHelp['verify']       = 'Overrides this tab\'s <b>Verify Backup?</b> for this container.';
 $extraHelp['ignoreErrors'] = 'Overrides this tab\'s <b>Ignore errors during backup?</b> for this container.';
 $extraHelp['dontStop']     = 'Leaves this container running while this schedule backs it up; risky for databases. <b>Use standard</b> follows this tab\'s <b>Skip stopping of containers?</b>';
@@ -179,7 +179,7 @@ foreach ($extraAll as $container) {
         <p>Containers follow the Docker tab order and are stopped in reverse order. When containers are backed up one at a time, each is stopped and started again in turn, from the bottom of the list up. To use a list of your own, choose <b>Custom list</b> for the order on the Settings tab.</p>
 <?php endif; ?>
 <?php if ($abSettings->composeOrder === 'yes'): ?>
-        <p><b>Follow Compose depends_on?</b> is Yes on the Settings tab: a run moves a Compose container up from its place here when another one depends on it. When containers are backed up one at a time, <code>depends_on</code> only holds inside a group. The run's log shows the order it used.</p>
+        <p><b>Keep Compose stacks together?</b> is Yes on the Settings tab: a run moves a Compose container up from its place here when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other, unless one is in a group you set. The run's log shows the order it used.</p>
 <?php endif; ?>
         <input type="hidden" id="extraContainerOrder" name="extraContainerOrder"/>
         <dl class="ab-order-list"><dt>&nbsp;</dt><dd>
