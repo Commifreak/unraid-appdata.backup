@@ -17,7 +17,7 @@ class ABCompose {
 
     /** Reads every container's depends_on, of the ones outside the run too: they can link two inside it. False when there is none to follow, which it logs */
     public static function load(): bool {
-        global $dockerContainers;
+        global $allContainers;
         $containers = ABSettings::dockerLabels();
         if ($containers === null) {
             ABHelper::backupLog("Docker's container list could not be read, so this run does not follow Compose depends_on.", ABHelper::LOGLEVEL_WARN);
@@ -29,7 +29,7 @@ class ABCompose {
                 $services[$labels[self::LABEL . 'project'] ?? ''][$labels[self::LABEL . 'service']][] = (string)$name; // a scaled service has several
             }
         }
-        $networks        = array_map([ABNetDeps::class, 'networkMode'], array_column($dockerContainers, null, 'Name'));
+        $networks        = array_map([ABNetDeps::class, 'networkMode'], array_column($allContainers, null, 'Name'));
         self::$dependsOn = [];
         foreach ($containers as $name => $labels) {
             $stack = $services[$labels[self::LABEL . 'project'] ?? ''] ?? [];
