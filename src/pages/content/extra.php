@@ -179,7 +179,7 @@ foreach ($extraAll as $container) {
         <p>Containers follow the Docker tab order and are stopped in reverse order. When containers are backed up one at a time, each is stopped and started again in turn, from the bottom of the list up. To use a list of your own, choose <b>Custom list</b> for the order on the Settings tab.</p>
 <?php endif; ?>
 <?php if ($abSettings->composeOrder === 'yes'): ?>
-        <p><b>Keep Compose stacks together?</b> is Yes on the Settings tab: a run moves a Compose container up from its place here when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other. The run's log shows the order it used.</p>
+        <p><b>Keep Compose stacks together?</b> is Yes on the Settings tab: a run moves a Compose container up from its place here when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other, unless one is in a group you set. The run's log shows the order it used.</p>
 <?php endif; ?>
         <input type="hidden" id="extraContainerOrder" name="extraContainerOrder"/>
         <dl class="ab-order-list"><dt>&nbsp;</dt><dd>

@@ -703,9 +703,9 @@ if (($code ?? 0) != 0) {
                     </select></dd>
             </dl>
             <blockquote class='inline_help'>
-                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, each stack is also one group: all of it is down until its last container is backed up, or only while it stops and starts if <b>Use snapshots</b> works for all its data. A stack with a container in a group you set stays as you set it. Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
+                <p>With <b>Yes</b>, a Docker Compose container starts after the ones its <code>depends_on</code> names and stops before them, without waiting for health checks. When containers are backed up one at a time, that only holds inside a group, so each stack is one group for the run: all of it is down until its last container is backed up, or only while it stops and starts if <b>Use snapshots</b> works for all its data. A stack with a container in a group you set stays as you set it, so put all of the stack in that group, or none of it. Recreate a stack after changing its <code>depends_on</code>: until then its containers carry the old one.</p>
             </blockquote>
-            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other. The run's log shows the order it used.</p>
+            <p id="abComposeNote">A run moves a Compose container up from its place here, and in a group's list, when another one depends on it. When containers are backed up one at a time, it also moves a stack's containers next to each other, unless one is in a group you set. The run's log shows the order it used.</p>
             <?php
             /**
              * Each list item carries its place in both orders, so switching "Order from" re-sorts the list without

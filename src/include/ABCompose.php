@@ -4,7 +4,7 @@ namespace unraid\plugins\AppdataBackup;
 
 require_once __DIR__ . '/ABHelper.php';
 
-/** What a run does for Docker Compose stacks, read from the labels Compose puts on its containers: the start order depends_on asks for, and one group per stack */
+/** What a run does for Docker Compose stacks, read from the labels Compose puts on its containers: the start order depends_on asks for, and the groups that keep stacks together */
 class ABCompose {
 
     private const LABEL = 'com.docker.compose.';
@@ -23,7 +23,7 @@ class ABCompose {
         global $abSettings;
         $containers = ABSettings::dockerLabels();
         if ($containers === null) {
-            ABHelper::backupLog("Docker's container list could not be read, so this run does not keep Compose stacks together.", ABHelper::LOGLEVEL_WARN);
+            ABHelper::backupLog("Docker's container list could not be read, so Keep Compose stacks together? has no effect on this run: the container order stays as it is.", ABHelper::LOGLEVEL_WARN);
             return false;
         }
         $containers      = array_filter($containers, [self::class, 'made']);
