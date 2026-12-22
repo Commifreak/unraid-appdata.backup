@@ -35,9 +35,9 @@ class ABCompose {
             $stack = $services[$labels[self::LABEL . 'project'] ?? ''] ?? [];
             foreach (explode(',', $labels[self::LABEL . 'depends_on'] ?? '') as $entry) {
                 foreach ($stack[explode(':', $entry)[0]] ?? [] as $needed) { // service:condition:restart; older Compose leaves out the last one or two
-                    self::$dependsOn[$name][] = $needed;
-                    if (isset($networks[$needed])) {
-                        self::$dependsOn[$name][] = $networks[$needed]; // $needed itself only starts after this one: ABNetDeps::holdStart()
+                    // $needed itself only starts after the container whose network it uses, and so on down the chain: ABNetDeps::holdStart()
+                    for ($on = $needed; $on !== null && !in_array($on, self::$dependsOn[$name] ?? [], true); $on = $networks[$on] ?? null) {
+                        self::$dependsOn[$name][] = $on;
                     }
                 }
             }
