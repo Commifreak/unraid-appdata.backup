@@ -62,13 +62,7 @@ class ABCompose {
         $ordered = $done = $loops = [];
         $visit   = function (string $unit) use (&$visit, &$ordered, &$done, &$loops, $units, $groupOf) {
             $done[$unit] = false; // begun
-            $needs       = [];
-            foreach (array_keys($groupOf, $unit, true) ?: [$unit] as $name) {
-                foreach (self::$dependsOn[$name] ?? [] as $needed) {
-                    $needs[$groupOf[$needed] ?? $needed] = true;
-                }
-            }
-            unset($needs[$unit]); // members of one group: groupMembers() sorts those
+            $needs       = self::needs($unit, $groupOf);
             foreach (array_keys(array_intersect_key($units, $needs) + $needs) as $needed) { // in $sorted's order; one outside the run is only passed through
                 if (!isset($done[$needed])) {
                     $visit((string)$needed);
@@ -88,6 +82,18 @@ class ABCompose {
         }
         self::reportLoops($loops);
         return $ordered;
+    }
+
+    /** What $unit of inOrder() depends on, as unit => true; a group's is what its members do */
+    private static function needs(string $unit, array $groupOf): array {
+        $needs = [];
+        foreach (array_keys($groupOf, $unit, true) ?: [$unit] as $name) {
+            foreach (self::$dependsOn[$name] ?? [] as $needed) {
+                $needs[$groupOf[$needed] ?? $needed] = true;
+            }
+        }
+        unset($needs[$unit]); // members of one group: groupMembers() sorts those
+        return $needs;
     }
 
     /** Logs the order the run uses, each group with its members */
