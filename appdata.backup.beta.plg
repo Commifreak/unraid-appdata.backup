@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.10b1">
-        <!ENTITY sha256    "06996dcf0430626f1feb70d1eb83df88e48f33f20cd5b786f311468fd38fa737">
+        <!ENTITY version   "2026.12.23b1">
+        <!ENTITY sha256    "ef140f5404c7624c00fd3cdd7ea16010215ff282a5448b53566c14d0e11e0049">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,14 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.23b1
+- ➕ New "Keep Compose stacks together?" setting, off by default: Compose containers start in their `depends_on` order and stop in reverse
+- ➕ With it on, each Compose stack is stopped, backed up and started as one group when containers are backed up one at a time
+- ➕ The log now says why a flash backup, container start, copy or restore failed
+- ➕ A warning when the backup destination is in the server's memory because its disk is not mounted
+- 🩹 Fix the post-backup script running once more for each container group
+- 🩹 Fix containers without an Unraid template being listed for an update, or logged as "no update is available"
+- 🩹 Fix a failed flash copy leaving a cut-off zip behind
 ###2026.12.10b1
 - ➕ Containers on another container's network (such as a VPN) now start after it, and running ones restart when it restarts, so they keep their network after a backup
 - ➕ When the backup updates a network container, the containers on its network are rebuilt from their Unraid template onto the new one
