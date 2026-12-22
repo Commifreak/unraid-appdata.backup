@@ -81,7 +81,7 @@ class ABCompose {
         }
         $stackOf = [];
         foreach ($stacks as $project => $groups) {
-            $byHand = array_filter($groups);
+            $byHand = array_filter($groups, fn($group) => $group !== '');
             if (!$byHand && count($groups) > 1) {
                 $stackOf += array_fill_keys(array_keys($groups), "$project (Compose)"); // no typed group has this name: groupName() keeps word characters only
             } elseif ($byHand && count(array_unique($groups)) > 1) {

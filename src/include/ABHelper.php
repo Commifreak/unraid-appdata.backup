@@ -171,7 +171,7 @@ class ABHelper {
 
         $sectionString = '';
         foreach (self::$currentContainerName as $value) {
-            if (empty($value)) {
+            if ((string)$value === '') {
                 continue;
             }
             $sectionString .= "[$value]";

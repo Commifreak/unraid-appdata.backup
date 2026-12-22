@@ -678,7 +678,8 @@ class ABSettings {
             }
         }
 
-        $settings['group'] = self::groupName($settings['group']) ?: ABCompose::stackOf((string)$name);
+        $group             = self::groupName($this->containerSettings[$name]['group'] ?? ''); // as saved: '0' is a name, and empty() above took it for none
+        $settings['group'] = $group !== '' ? $group : ABCompose::stackOf((string)$name);
 
         return $settings;
     }
@@ -698,11 +699,11 @@ class ABSettings {
         foreach ($this->containerSettings as $container => $setting) {
             $containersettings = $this->getContainerSpecificSettings($container);
             $group             = $containersettings['group'];
-            if (!empty($group)) {
+            if ($group !== '') {
                 $groups[$group][] = $container;
             }
         }
-        if (!empty($filter) && isset($groups[$filter])) {
+        if ($filter !== false && isset($groups[$filter])) {
             return $groups[$filter];
         }
         return $groups;
