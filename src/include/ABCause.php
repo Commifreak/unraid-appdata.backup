@@ -15,6 +15,9 @@ class ABCause {
         18 => 'zip could not open a file on the flash drive (zip code 18)',
     ];
 
+    /** The ZIP_CODES of a failed read */
+    private const ZIP_READ_FAILED = [11, 14];
+
     /** Runs $call, a file operation that returns false when it fails; null when it worked, else PHP's reason */
     public static function of(callable $call): ?string {
         error_clear_last();
@@ -50,12 +53,13 @@ class ABCause {
         }
     }
 
-    /** Why Unraid's flash backup script ended with $code; call it before deleting the partial zip, which frees space in $destination */
+    /** Why Unraid's flash backup script ended with $code, closed with "!", and what to check after a failed read; call it before deleting the partial zip, which frees space in $destination */
     public static function flash(int $code, string $destination): string {
         if ($code === 255) { // PHP's own code, not zip's: it passes the zip on
-            return "the flash backup script stopped early (code 255), as it does when $destination is full (" . self::room($destination) . ')';
+            return "the flash backup script stopped early (code 255), as it does when $destination is full (" . self::room($destination) . ')!';
         }
-        return self::ZIP_CODES[$code] ?? "the flash backup script returned $code";
+        return (self::ZIP_CODES[$code] ?? "the flash backup script returned $code") . '!'
+            . (in_array($code, self::ZIP_READ_FAILED, true) ? ' The drive may be failing: check the syslog for errors on the flash drive before you restart the server.' : '');
     }
 
     /** The free space of the disk or share that holds $path */
