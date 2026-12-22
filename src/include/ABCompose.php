@@ -112,7 +112,8 @@ class ABCompose {
         if (self::$loops) {
             ABHelper::backupLog("Compose depends_on is not followed from " . implode(', from ', array_keys(self::$loops)) . ": each would have to start before the other. Put the whole stack in one group, or none of it; if it already is, recreate its containers so their labels match the Compose file.", ABHelper::LOGLEVEL_WARN);
         }
-        $how = $abSettings->backupMethod === 'oneAfterTheOther' ? 'one at a time, from the last to the first; inside a group they start in this order' : 'they start in this order and stop in reverse';
+        $how = "containers start again in this order, one on another container's network after that one"; // ABNetDeps::holdStart()
+        $how = $abSettings->backupMethod === 'oneAfterTheOther' ? "one at a time, from the last to the first; inside a group, $how" : "$how; they stop in reverse";
         ABHelper::backupLog("Container order, following Compose depends_on ($how): " . implode(', ', $names));
     }
 
