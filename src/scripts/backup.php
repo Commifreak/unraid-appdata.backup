@@ -166,6 +166,9 @@ $missing          = $abSettings->scheduleMissing($allContainers);
 if ($missing) {
     ABHelper::backupLog("Included in the extra schedule but not found (renamed or removed?): " . implode(', ', $missing), ABHelper::LOGLEVEL_WARN);
 }
+if (($renamed = $abSettings->renamedWarning($allContainers)) !== '') {
+    ABHelper::backupLog($renamed, ABHelper::LOGLEVEL_WARN);
+}
 
 ABHelper::backupLog(ABHelper::dump('Containers', array_column($dockerContainers ?: [], null, 'Name')), ABHelper::LOGLEVEL_DEBUG);
 

@@ -45,6 +45,10 @@ class ABSettings {
     /** Per-container settings the Extra schedule tab can set for itself ('' = same as the Settings tab) */
     const EXTRA_CONTAINER_KEYS = ['backupExtVolumes', 'updateContainer', 'skipBackup', 'verifyBackup', 'ignoreBackupErrors', 'dontStop'];
 
+    /** Each per-container setting's name in the logs and in renamedWarning() */
+    const CONTAINER_LABELS = ['skip' => 'Skip', 'group' => 'Group', 'backupExtVolumes' => 'External volumes', 'updateContainer' => 'Update after backup', 'exclude' => 'Exclusions', 'skipBackup' => 'Skip backup',
+        'verifyBackup' => 'Verify', 'ignoreBackupErrors' => 'Ignore errors', 'dontStop' => 'Skip stopping'];
+
     /** Why the last storeForm kept Skip new containers? as saved (settings.php shows it); null when it did not */
     public static ?string $skipKeptWhy = null;
 
@@ -52,6 +56,8 @@ class ABSettings {
     public static array $unreadable = [];
     /** Whether the last new ABSettings() could not read config.json at all, as against reading it as no settings */
     private static bool $fileUnread = false;
+    /** The saved containerSettings rows the constructor dropped, as Docker listed no such container, and the names of those it kept (see renamedWarning) */
+    private array $droppedRows = [], $savedNames = [];
     /** Why storeForm() stored nothing: the saved settings could not be read to keep the rest, or config.json could not be written */
     const NOT_READ = 'read', NOT_WRITTEN = 'written';
     /** What both tabs show for NOT_WRITTEN */
@@ -224,6 +230,7 @@ class ABSettings {
             $dockerClient = new \DockerClient();
             foreach ($this->containerSettings as $name => $settings) {
                 if (!$dockerClient->doesContainerExist($name)) {
+                    $this->droppedRows[$name] = $settings;
                     unset($this->containerSettings[$name]);
                     $sortKey = array_search($name, $this->containerOrder);
                     if ($sortKey !== false) {
@@ -231,6 +238,7 @@ class ABSettings {
                     }
                 }
             }
+            $this->savedNames = array_keys($this->containerSettings);
         }
     }
 
@@ -836,7 +844,7 @@ class ABSettings {
             $settings[$defaultLabels[$key]] = ($this->$field !== '' ? $this->$field . ' (own)' : 'per container, else ' . $this->defaults[$key] . ' (Settings tab)');
         }
 
-        $containerLabels = array_combine(self::EXTRA_CONTAINER_KEYS, ['External volumes', 'Update after backup', 'Skip backup', 'Verify', 'Ignore errors', 'Skip stopping']);
+        $containerLabels = array_intersect_key(self::CONTAINER_LABELS, array_flip(self::EXTRA_CONTAINER_KEYS));
         $overrides       = [];
         foreach ($this->extraContainers as $name) {
             $own = $this->extraContainerSettings[$name] ?? [];
@@ -868,6 +876,27 @@ class ABSettings {
             return [];
         }
         return array_values(array_diff($this->extraContainers, array_column($containers ?: [], 'Name')));
+    }
+
+    /** Warns that one of this schedule's containers without saved settings may be a renamed one: names them, and each container that is gone with what it had set apart from the defaults; '' without both */
+    public function renamedWarning($containers): string {
+        $new = array_diff(array_column($this->scheduleContainers($containers) ?: [], 'Name'), $this->savedNames);
+        if (!$new || !$this->droppedRows) {
+            return '';
+        }
+        $gone = [];
+        foreach (array_diff_key($this->droppedRows, array_flip(self::dockerNames() ?? array_column($containers, 'Name'))) as $name => $row) {
+            $own = array_filter(array_intersect_key($row, self::CONTAINER_LABELS), fn($value, $key) => $value !== '' && $value !== [] && $value != $this->defaults[$key], ARRAY_FILTER_USE_BOTH);
+            if ($own) {
+                $gone[] = "$name (" . implode('; ', array_map(fn($key, $value) => self::CONTAINER_LABELS[$key] . ': ' . implode(', ', (array)$value), array_keys($own), $own)) . ')';
+            }
+        }
+        if (!$gone) {
+            return '';
+        }
+        $but = $this->schedule === 'extra' ? ', but for what the Extra schedule tab sets' : ($this->defaults['skip'] === 'yes' ? ', so they are skipped (Skip new containers? is Yes)' : '');
+        return 'Settings are saved for containers that were not found (renamed or removed?): ' . implode(', ', $gone) . '. Containers without saved settings: ' . implode(', ', $new) . ". They use the defaults$but."
+            . ' If you renamed one, set it up again on the Settings tab and check its place in the start order. A Save there deletes the settings of the containers not found, which ends this warning.';
     }
 
 }
