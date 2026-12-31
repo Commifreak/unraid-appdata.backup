@@ -182,14 +182,15 @@ $followsCompose        = $dockerContainers && $abSettings->composeOrder === 'yes
 $sortedStartContainers = ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder);
 $sortedStopContainers  = ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder, true);
 
+if (empty($sortedStopContainers) && $abSettings->schedule === 'extra') {
+    // An empty set would count as a good one, and retention would delete the real extra backups
+    ABHelper::backupLog("None of the extra schedule's containers can be backed up: they are gone, unreadable, temporary or set to skip!", ABHelper::LOGLEVEL_ERR);
+    ABHelper::$errorOccured = true;
+    goto end;
+}
+$missesSome = ABRunList::noneLeft($abLoaded, $abSettings, $allContainers, $dockerContainers);
 if (empty($sortedStopContainers)) {
-    if ($abSettings->schedule === 'extra') {
-        // An empty set would count as a good one, and retention would delete the real extra backups
-        ABHelper::backupLog("None of the extra schedule's containers can be backed up: they are gone, unreadable, temporary or set to skip!", ABHelper::LOGLEVEL_ERR);
-        ABHelper::$errorOccured = true;
-        goto end;
-    }
-    if (!ABRunList::noneLeft($abLoaded, $allContainers, $dockerContainers)) {
+    if (!$missesSome) {
         ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
     }
     goto continuationForAll;

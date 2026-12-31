@@ -118,19 +118,20 @@ class ABRunList {
         return $containers === null ? [] : array_diff($settings->scheduleMissing($containers), array_keys(self::$before ?? []), self::$unread);
     }
 
-    /** Fails a main run without containers ($handled, from read()'s $containers) that should back up some with saved settings: retention would count its set as a good one and delete the sets that hold them. False when it misses none, or the lines before named them */
-    public static function noneLeft(ABSettings $loaded, ?array $containers, array $handled): bool {
-        if ($handled || $containers === null) {
+    /** Fails a run that puts none of $handled in the backup while one it should is not in Docker: retention would count its set as a good one and delete the sets that hold it. False when it misses none, or the lines before named them */
+    public static function noneLeft(ABSettings $loaded, ABSettings $settings, ?array $containers, array $handled): bool {
+        if ($containers === null || array_filter($handled, fn($ct) => self::wanted($settings, $ct['Name']))) {
             return false;
         }
-        $names    = array_diff($loaded->savedContainers(), array_column($containers, 'Name'), array_keys(self::$before ?? []), self::$unread);
-        $settings = self::settings(clone $loaded, '', array_map(fn($name) => ['Name' => $name], $names));
-        $names    = implode(', ', array_filter($names, fn($name) => self::wanted($settings, $name)));
+        $saved = array_map(fn($name) => ['Name' => $name], array_diff($settings->savedContainers(), array_column($containers, 'Name'), array_keys(self::$before ?? []), self::$unread));
+        $all   = self::settings(clone $loaded, $settings->schedule, $saved);
+        $names = implode(', ', array_filter(array_column($saved, 'Name'), fn($name) => self::wanted($all, $name)));
         if ($names === '') {
             return false;
         }
+        $tab = self::tab($settings);
         self::fail(ABHelper::isDockerRunning()
-            ? "Docker has no containers to back up, but these have saved settings: $names. If they are gone for good, a Save on the Settings tab deletes their settings, which ends this error."
+            ? "This run backs up no container, and these with saved settings are not in Docker: $names. If they are gone for good, a Save on the $tab deletes their settings, which ends this error."
             : "Docker is not running, so these containers with saved settings are not backed up: $names. If Docker is meant to be off, the Backup type Flash only ends this error; it backs up the flash drive alone.");
         return true;
     }
