@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.15">
-        <!ENTITY sha256    "d0b0edcbdd3536ef1c7fb0703756f04393ac9369711bcd43a94f10707cae433a">
+        <!ENTITY version   "2026.12.31">
+        <!ENTITY sha256    "45c63455012a94db86616203b530ba6d33d4ca2e45d6fb0fa6f92b5f07f0687e">
         <!ENTITY launch    "Settings/AB.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,19 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+
+###2026.12.31
+- ➕ New "Keep Compose stacks together?" setting, off by default: Compose containers start in their `depends_on` order and stop in reverse (chodeus)
+- ➕ With it on, each Compose stack is backed up as one group when containers are backed up one at a time (chodeus)
+- ➕ A warning when a container seems to have been renamed and lost its saved settings, with a list of them so you can set them again (chodeus)
+- ➕ A warning when the backup destination is in the server's memory because its disk is not mounted (chodeus)
+- ➕ The log now says why a flash backup, container start, copy or restore failed (chodeus)
+- 🩹 Fix folders given to a container with `--mount`, or in Compose with `create_host_path: false`, being left out of the backup (chodeus)
+- 🩹 Fix the post-backup script running once more for each container group (chodeus)
+- 🩹 Fix updates being tried for containers without an Unraid template (chodeus)
+- 🩹 Fix a failed copy of the flash backup leaving a cut-off zip behind (chodeus)
+- 🔧 "Save external volumes?" covers `--mount` folders too: with it on, a large media folder given this way is now backed up (chodeus)
+- 🔧 If Docker cannot say which folders a container has, the run fails, so retention keeps the older backups (chodeus)
 
 ###2026.12.15
 - ➕ Containers on another container's network (such as a VPN) now start after it, and running ones restart when it restarts, so they keep their network after a backup (chodeus)
