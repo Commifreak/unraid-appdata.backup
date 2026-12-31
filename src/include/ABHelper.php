@@ -707,13 +707,15 @@ class ABHelper {
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
         }
-        self::$archiveMade = true;
+        $made              = is_file($destination) && filesize($destination) > 0; // a full destination can leave none, or an empty one
+        self::$archiveMade = self::$archiveMade || $made;
         if ($resultcode > 0 && self::abortRequested()) {
             self::backupLog("The abort stopped tar.");
             return false;
         }
         if ($resultcode > 0) {
-            self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
+            $ignored = $made && $containerSettings['ignoreBackupErrors'] == 'yes';
+            self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $ignored ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
 
             if (($hint = ABVerify::changedWhileRead($output, empty(self::$leftRunning[$container['Name']]))) !== '') {
                 self::backupLog($hint); // info, not error: the failure line already sent the notification
@@ -727,7 +729,7 @@ class ABHelper {
             }
 
             ABIntegrity::$unverified[] = basename($destination); // kept despite the failure, so it gets no checksum
-            return $whole && $containerSettings['ignoreBackupErrors'] == 'yes';
+            return $whole && $ignored;
         }
 
         $size    = filesize($destination);
