@@ -58,8 +58,10 @@ class ABSettings {
     public static array $unreadable = [];
     /** Whether the last new ABSettings() could not read config.json at all, as against reading it as no settings */
     private static bool $fileUnread = false;
-    /** The saved containerSettings rows the constructor dropped, as Docker listed no such container, and the names of those it kept (see renamedContainers) */
+    /** The saved containerSettings rows keepListed() dropped, as Docker listed no such container, and the names of those it kept (see renamedContainers) */
     private array $droppedRows = [], $savedNames = [];
+    /** containerSettings and containerOrder as saved, before keepListed() */
+    private array $savedRows = [], $savedOrder = [];
     /** Why storeForm() stored nothing: the saved settings could not be read to keep the rest, or config.json could not be written */
     const NOT_READ = 'read', NOT_WRITTEN = 'written';
     /** What both tabs show for NOT_WRITTEN */
@@ -228,20 +230,22 @@ class ABSettings {
 
             require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php");
 
-            // Get containers and check if some of it is deleted but configured
-            $dockerClient = new \DockerClient();
-            foreach ($this->containerSettings as $name => $settings) {
-                if (!$dockerClient->doesContainerExist($name)) {
-                    $this->droppedRows[$name] = $settings;
-                    unset($this->containerSettings[$name]);
-                    $sortKey = array_search($name, $this->containerOrder);
-                    if ($sortKey !== false) {
-                        unset($this->containerOrder[$sortKey]);
-                    }
-                }
+            [$this->savedRows, $this->savedOrder] = [$this->containerSettings, $this->containerOrder];
+            if ($this->savedRows) {
+                $this->keepListed(array_column((new \DockerClient())->getDockerContainers() ?: [], 'Name'));
             }
-            $this->savedNames = array_keys($this->containerSettings);
         }
+    }
+
+    /** Keeps the saved settings and start-order places of the containers named $names; the rows of the rest count as dropped, but for those in $ended. A run calls it again, for the list it reads after its pre-run script (ABRunList) */
+    public function keepListed(array $names, array $ended = []): self {
+        $listed                  = array_flip($names);
+        $this->containerSettings = array_intersect_key($this->savedRows, $listed);
+        $gone                    = array_diff_key($this->savedRows, $listed);
+        $this->droppedRows       = array_diff_key($gone, array_flip($ended));
+        $this->containerOrder    = array_filter($this->savedOrder, fn($name) => !isset($gone[$name]));
+        $this->savedNames        = array_keys($this->containerSettings);
+        return $this;
     }
 
     /** How load() reads a setting PHP would refuse or misread as saved: setting => reader. A reader's null keeps the default and is named */
@@ -597,7 +601,7 @@ class ABSettings {
     }
 
     /** The names in dockerLabels(), or its null */
-    private static function dockerNames(): ?array {
+    public static function dockerNames(): ?array {
         $labels = self::dockerLabels();
         return $labels === null ? null : array_map('strval', array_keys($labels)); // a numeric name is an int key
     }
@@ -878,6 +882,16 @@ class ABSettings {
             return [];
         }
         return array_values(array_diff($this->extraContainers, array_column($containers ?: [], 'Name')));
+    }
+
+    /** Whether a tab has saved settings for this container, or the extra schedule includes it, also when Docker did not list it on loading */
+    public function isSaved($name): bool {
+        return isset($this->savedRows[$name]) || ($this->schedule === 'extra' && in_array($name, $this->extraContainers, true));
+    }
+
+    /** The names of the containers the Settings tab has saved settings for, or the ones the extra schedule includes, also of those Docker did not list on loading */
+    public function savedContainers(): array {
+        return $this->schedule === 'extra' ? $this->extraContainers : array_map('strval', array_keys($this->savedRows));
     }
 
     /** ['gone' => name => label => values set apart from the defaults, 'new' => names without saved settings] when a container may have been renamed, else [] */

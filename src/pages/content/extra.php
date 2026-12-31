@@ -145,7 +145,7 @@ if ($abSettings->extraFrequency !== 'disabled' && $extraGaps):
 <?= $sameAs('extraDefaultUpdateContainer', 'Update containers after backup?', $yesNo, $abSettings->defaults['updateContainer'], 'Default for this schedule\'s containers. <b>Same as Settings tab</b> uses each container\'s setting there (shown: its default); a container\'s own setting below still wins.') ?>
 <?= $sameAs('extraDefaultDontStop', 'Skip stopping of containers?', ['no' => 'No', 'yes' => 'Yes'], $abSettings->defaults['dontStop'], 'Yes backs up this schedule\'s containers while they keep running; risky for databases. Same order as above: a container\'s own setting below, then this, then the Settings tab.') ?>
 <?= $sameAs('extraDefaultVerifyBackup', 'Verify Backup?', $yesNo, $abSettings->defaults['verifyBackup'], 'Checks each archive of this schedule against the source after it is written.') ?>
-<?= $sameAs('extraDefaultIgnoreBackupErrors', 'Ignore errors during backup?', ['no' => 'No', 'yes' => 'Yes'], $abSettings->defaults['ignoreBackupErrors'], 'Yes logs a tar error as info and doesn\'t fail the run.') ?>
+<?= $sameAs('extraDefaultIgnoreBackupErrors', 'Ignore errors during backup?', ['no' => 'No', 'yes' => 'Yes'], $abSettings->defaults['ignoreBackupErrors'], 'Yes logs a tar error as info and doesn\'t fail the run, unless tar made no archive or an empty one.') ?>
 
 <!-- Mirrors the Docker section of settings.php, with the same classes -->
 <div class="ab-docker-cols">
