@@ -160,7 +160,7 @@ if ($abSettings->flashOnly()) {
     goto continuationForAll;
 }
 
-$allContainers    = ABRunList::read($abSettings);
+$allContainers    = ABRunList::read($abLoaded, $abSettings->schedule);
 if (!$allContainers && !ABHelper::isDockerRunning()) {
     ABHelper::backupLog("Docker is not running, so the run finds no containers."); // info: the lines around it warn
 }

@@ -10,8 +10,8 @@ class ABRunList {
     /** Tries to read Docker's containers, and the seconds between them */
     private const TRIES = 3, WAIT = 5;
 
-    /** Name => container from before the pre-run script; [] without a script, or when Docker listed none then */
-    private static array $before = [];
+    /** Name => container from before the pre-run script; null without a script, or when Docker could not be read then */
+    private static ?array $before = null;
     /** Names of the containers that ended during that script as they should: no warning calls them missing or renamed */
     private static array $ended = [];
     /** Names of the containers Docker lists but that could not be read */
@@ -20,24 +20,26 @@ class ABRunList {
     /** Call before the pre-run script */
     public static function remember(ABSettings $settings): void {
         if ($settings->preRunScript !== '' && !$settings->flashOnly()) {
-            self::$before = self::now() ?? [];
+            self::$before = self::now();
             foreach (self::$unread as $name) {
                 self::$before[$name] = ['Name' => $name, 'Temporary' => null]; // it was there, so the script did not make it
             }
         }
     }
 
-    /** Docker's containers now, each with 'Temporary' (see byName()); null when they could not be read, which fails the run. Logs the ones that ended during the pre-run script */
-    public static function read(ABSettings $settings): ?array {
+    /** Docker's containers now, each with 'Temporary' (see byName()); null when they could not be read, which fails the run. Logs the ones that ended during the pre-run script, going by $loaded's settings for $schedule */
+    public static function read(ABSettings $loaded, string $schedule): ?array {
         $now = self::now();
         if ($now === null) {
             if (!self::$before && !ABHelper::isDockerRunning()) {
-                return []; // Docker was stopped all along
+                return []; // Docker was stopped all along, or had no containers
             }
             self::fail("Docker's containers could not be read, so none of them is backed up!");
             return null;
         }
-        self::logGone($settings, array_diff_key(self::$before, $now, array_flip(self::$unread)));
+        if ($gone = array_diff_key(self::$before ?? [], $now, array_flip(self::$unread))) {
+            self::logGone(self::settings($loaded, $schedule, $gone), $gone); // loading the settings may have dropped their rows: its one read of Docker's list can fail
+        }
         return array_values($now);
     }
 
@@ -64,7 +66,7 @@ class ABRunList {
         }
     }
 
-    /** $loaded's settings for $schedule, matched to the containers read() found: the pre-run script may have made one with saved settings */
+    /** $loaded's settings for $schedule, matched to $containers, not to the ones listed on loading: the pre-run script may have made one with saved settings */
     public static function settings(ABSettings $loaded, string $schedule, ?array $containers): ABSettings {
         return $loaded->keepListed([...array_column($containers ?? [], 'Name'), ...self::$unread], self::$ended)->forSchedule($schedule);
     }
@@ -100,7 +102,7 @@ class ABRunList {
 
     /** Why this run does not handle $ct, else null: its stop could end what the pre-run script needs ('made'), or would make Docker delete it ('temporary', or 'saved' for one with saved settings that was there before the script) */
     private static function leftAlone(ABSettings $settings, array $ct): ?string {
-        $made  = self::$before && !isset(self::$before[$ct['Name']]);
+        $made  = self::$before !== null && !isset(self::$before[$ct['Name']]);
         $saved = $settings->isSaved($ct['Name']);
         if ($made && !$saved) {
             return 'made';
@@ -113,7 +115,7 @@ class ABRunList {
 
     /** The extra schedule's containers that Docker does not have and read() did not explain */
     public static function missing(ABSettings $settings, ?array $containers): array {
-        return $containers === null ? [] : array_diff($settings->scheduleMissing($containers), array_keys(self::$before), self::$unread);
+        return $containers === null ? [] : array_diff($settings->scheduleMissing($containers), array_keys(self::$before ?? []), self::$unread);
     }
 
     /** Name => container as Docker has them now, past DockerClient's cache; null when Docker could not be read. Tried again while Docker's own list of names fails or has one that is not read */
