@@ -20,6 +20,8 @@ class ABSettings {
     public static $unraidUserPrefsFile = "/boot/config/plugins/dockerMan/userprefs.cfg";
     public static $cronFile = 'appdata_backup.cron';
     public static $supportUrl = 'https://forums.unraid.net/topic/137710-plugin-appdatabackup/';
+    /** The plugin's page, which its notifications link to */
+    public static $mainPage = '/Settings/AB.Main';
 
     /** The settings the Extra schedule tab saves; the Settings tab's form keeps them (see storeForm) */
     const EXTRA_FIELDS = ['extraFrequency', 'extraFrequencyWeekday', 'extraFrequencyDayOfMonth', 'extraFrequencyHour', 'extraFrequencyMinute', 'extraFrequencyCustom', 'extraContainers', 'extraContainerOrder', 'extraContainerSettings', 'extraDestination', 'extraRetentionMode', 'extraDeleteBackupsOlderThan', 'extraKeepMinBackups',
@@ -45,7 +47,7 @@ class ABSettings {
     /** Per-container settings the Extra schedule tab can set for itself ('' = same as the Settings tab) */
     const EXTRA_CONTAINER_KEYS = ['backupExtVolumes', 'updateContainer', 'skipBackup', 'verifyBackup', 'ignoreBackupErrors', 'dontStop'];
 
-    /** Each per-container setting's name in the logs and in renamedWarning() */
+    /** Each per-container setting's name in the logs and in renamedContainers() */
     const CONTAINER_LABELS = ['skip' => 'Skip', 'group' => 'Group', 'backupExtVolumes' => 'External volumes', 'updateContainer' => 'Update after backup', 'exclude' => 'Exclusions', 'skipBackup' => 'Skip backup',
         'verifyBackup' => 'Verify', 'ignoreBackupErrors' => 'Ignore errors', 'dontStop' => 'Skip stopping'];
 
@@ -56,7 +58,7 @@ class ABSettings {
     public static array $unreadable = [];
     /** Whether the last new ABSettings() could not read config.json at all, as against reading it as no settings */
     private static bool $fileUnread = false;
-    /** The saved containerSettings rows the constructor dropped, as Docker listed no such container, and the names of those it kept (see renamedWarning) */
+    /** The saved containerSettings rows the constructor dropped, as Docker listed no such container, and the names of those it kept (see renamedContainers) */
     private array $droppedRows = [], $savedNames = [];
     /** Why storeForm() stored nothing: the saved settings could not be read to keep the rest, or config.json could not be written */
     const NOT_READ = 'read', NOT_WRITTEN = 'written';
@@ -878,24 +880,35 @@ class ABSettings {
         return array_values(array_diff($this->extraContainers, array_column($containers ?: [], 'Name')));
     }
 
-    /** Warns that one of this schedule's containers without saved settings may be a renamed one: names them, and each container that is gone with what it had set apart from the defaults; '' without both */
-    public function renamedWarning($containers): string {
+    /** ['gone' => name => label => values set apart from the defaults, 'new' => names without saved settings] when a container may have been renamed, else [] */
+    public function renamedContainers($containers): array {
         $new = array_diff(array_column($this->scheduleContainers($containers) ?: [], 'Name'), $this->savedNames);
         if (!$new || !$this->droppedRows) {
-            return '';
+            return [];
         }
         $gone = [];
         foreach (array_diff_key($this->droppedRows, array_flip(self::dockerNames() ?? array_column($containers, 'Name'))) as $name => $row) {
-            $own = array_filter(array_intersect_key($row, self::CONTAINER_LABELS), fn($value, $key) => $value !== '' && $value !== [] && $value != $this->defaults[$key], ARRAY_FILTER_USE_BOTH);
-            if ($own) {
-                $gone[] = "$name (" . implode('; ', array_map(fn($key, $value) => self::CONTAINER_LABELS[$key] . ': ' . implode(', ', (array)$value), array_keys($own), $own)) . ')';
+            foreach (array_intersect_key($row, self::CONTAINER_LABELS) as $key => $value) {
+                if ($value !== '' && $value !== [] && $value != $this->defaults[$key]) {
+                    $gone[$name][self::CONTAINER_LABELS[$key]] = (array)$value;
+                }
             }
         }
-        if (!$gone) {
+        return $gone ? ['gone' => $gone, 'new' => array_values($new)] : [];
+    }
+
+    /** The log's warning about renamedContainers(); '' when it has none */
+    public function renamedWarning($containers): string {
+        $renamed = $this->renamedContainers($containers);
+        if (!$renamed) {
             return '';
         }
+        $gone = [];
+        foreach ($renamed['gone'] as $name => $own) {
+            $gone[] = "$name (" . implode('; ', array_map(fn($label, $values) => "$label: " . implode(', ', $values), array_keys($own), $own)) . ')';
+        }
         $but = $this->schedule === 'extra' ? ', but for what the Extra schedule tab sets' : ($this->defaults['skip'] === 'yes' ? ', so they are skipped (Skip new containers? is Yes)' : '');
-        return 'Settings are saved for containers that were not found (renamed or removed?): ' . implode(', ', $gone) . '. Containers without saved settings: ' . implode(', ', $new) . ". They use the defaults$but."
+        return 'Settings are saved for containers that were not found (renamed or removed?): ' . implode(', ', $gone) . '. Containers without saved settings: ' . implode(', ', $renamed['new']) . ". They use the defaults$but."
             . ' If you renamed one, set it up again on the Settings tab and check its place in the start order. A Save there deletes the settings of the containers not found, which ends this warning.';
     }
 
@@ -907,6 +920,7 @@ if (str_contains(__DIR__, 'appdata.backup.beta')) {
     ABSettings::$pluginDir  .= '.beta';
     ABSettings::$tempFolder .= '.beta';
     ABSettings::$supportUrl = 'https://forums.unraid.net/topic/136995-pluginbeta-appdatabackup/';
+    ABSettings::$mainPage   = '/Settings/AB.Beta.Main';
 }
 // When the command ends, its shell removes the PID file if it still holds that command's PID: Abort kills the PID in it, which must never be a finished command's reused one
 // Abort writes its file before it reads the PID file, so a command whose PID it missed sees the abort file here and is killed

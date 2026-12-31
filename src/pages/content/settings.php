@@ -661,9 +661,6 @@ if (($code ?? 0) != 0) {
             <?php
             $dockerClient  = new DockerClient();
             $allContainers = $dockerClient->getDockerContainers();
-            if (($abRenamed = $abSettings->renamedWarning($allContainers)) !== '') {
-                echo '<p class="ab-warn">' . htmlspecialchars($abRenamed) . '</p>';
-            }
 
             $containerHelp = [
                 'volumes' => 'This container\'s volume mappings; click one to add it to the exclusions. Folder icon: inside an appdata source, always backed up. Arrow icon: external, backed up only with <b>Save external volumes?</b>',
@@ -678,6 +675,7 @@ if (($code ?? 0) != 0) {
             ];
 
             require_once __DIR__ . '/container.php';
+            abRenamedNote($abSettings, $allContainers);
             abContainerTools();
             foreach ($allContainers as $container) {
                 abContainerPanel($container, $abSettings, $containerHelp);
