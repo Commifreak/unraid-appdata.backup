@@ -1,5 +1,6 @@
 <?php
 
+use unraid\plugins\AppdataBackup\ABCause;
 use unraid\plugins\AppdataBackup\ABHelper;
 use unraid\plugins\AppdataBackup\ABSettings;
 
@@ -54,10 +55,10 @@ if (!isset($config['restoreItem']['config'])) {
         ABHelper::backupLog("Plugin dir (" . ABSettings::$pluginDir . ") does not exist, creating it", ABHelper::LOGLEVEL_DEBUG);
         mkdir(ABSettings::$pluginDir);
     }
-    if (copy($restoreSource . '/config.json', ABSettings::getConfigPath())) {
+    if (($why = ABCause::of(fn() => copy($restoreSource . '/config.json', ABSettings::getConfigPath()))) === null) {
         ABHelper::backupLog("Settings restored!");
     } else {
-        ABHelper::backupLog("Something went wrong while restoring settings!", ABHelper::LOGLEVEL_ERR);
+        ABHelper::backupLog("Restoring the settings failed: $why", ABHelper::LOGLEVEL_ERR);
         $restoreFailed = true;
     }
 }
@@ -76,10 +77,10 @@ if (!isset($config['restoreItem']['templates'])) {
         $restoreFailed = true;
     } else {
         foreach ($config['restoreItem']['templates'] as $template => $on) {
-            if (copy($restoreSource . '/' . $template, $xmlDir . '/' . $template)) {
+            if (($why = ABCause::of(fn() => copy($restoreSource . '/' . $template, $xmlDir . '/' . $template))) === null) {
                 ABHelper::backupLog("Template '$template' restored!");
             } else {
-                ABHelper::backupLog("Something went wrong while restoring template '$template'!", ABHelper::LOGLEVEL_ERR);
+                ABHelper::backupLog("Restoring template '$template' failed: $why", ABHelper::LOGLEVEL_ERR);
                 $restoreFailed = true;
             }
         }

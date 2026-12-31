@@ -58,6 +58,11 @@ class ABSnapshot {
         return true;
     }
 
+    /** Whether this run holds a snapshot now */
+    public static function inUse(): bool {
+        return self::$active !== [];
+    }
+
     /**
      * Removes every snapshot this run created
      * @return void
@@ -155,7 +160,7 @@ class ABSnapshot {
      * @param string $real
      * @return string
      */
-    private static function fsType($real) {
+    public static function fsType($real) {
         return trim((string)shell_exec('stat -f -c %T ' . escapeshellarg($real) . ' 2>/dev/null'));
     }
 

@@ -47,7 +47,7 @@ class ABUpdate {
                 return;
             }
 
-            // update_container leaves the container untouched (same ID and image) when Docker streams a pull error (exit 0), and with webgui#2839
+            // update_container leaves the container untouched (same ID and image) when Docker streams a pull error or will not remove it (exit 0), and with webgui#2839
             // on any failed pull (exit 1): retried. Without #2839 an error before the stream recreates it from the old image (webgui#2816).
             $imageAfter = $after['Image'] ?? null;
             $idAfter    = $after['Id'] ?? null;
@@ -61,7 +61,7 @@ class ABUpdate {
                 sleep(self::RETRY_DELAY);
             }
             if (ABHelper::abortRequested()) {
-                ABHelper::backupLog("Not trying the update of '$name' again: abort requested. It still runs the old image.");
+                ABHelper::backupLog("Not trying the update of '$name' again: abort requested. It still has the old image.");
                 return;
             }
         }
@@ -99,7 +99,7 @@ class ABUpdate {
     private static function report($name, $resultcode, $before, $after, $upToDate) {
         global $abSettings;
         if (self::untouched($resultcode, $before, $after)) {
-            ABHelper::backupLog("Updating '$name' failed: update_container left it untouched " . self::ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still runs the old image. Usually the registry refused the pull or could not be reached; a container without a template is also left untouched.", ABHelper::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or the container has no template.");
+            ABHelper::backupLog("Updating '$name' failed: update_container left it untouched " . self::ATTEMPTS . " times" . ($resultcode != 0 ? " (exit code $resultcode)" : '') . ", so it still has the old image. Usually the registry refused the pull or could not be reached; otherwise Docker could not remove the old container.", ABHelper::LOGLEVEL_ERR, true, false, "Update failed: the image could not be pulled, or Docker could not remove the old container.");
             return;
         }
         if ($resultcode != 0) {

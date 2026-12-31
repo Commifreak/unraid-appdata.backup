@@ -3,6 +3,37 @@
 use unraid\plugins\AppdataBackup\ABHelper;
 use unraid\plugins\AppdataBackup\ABSettings;
 
+/** The Settings tab's warning about ABSettings::renamedContainers(), one setting per row to copy from */
+function abRenamedNote(ABSettings $abSettings, $containers): void {
+    $renamed = $abSettings->renamedContainers($containers);
+    if (!$renamed) {
+        return;
+    }
+    $bold = fn($name) => '<b>' . htmlspecialchars((string)$name) . '</b>';
+    $rows = '';
+    foreach ($renamed['gone'] as $name => $own) {
+        $rows .= '<span class="ab-renamed-name">Not found</span><div class="ab-renamed-name">' . $bold($name) . '</div>';
+        foreach ($own as $label => $values) {
+            $rows .= "<span>$label</span><div>" . implode('<br />', array_map(fn($value) => htmlspecialchars((string)$value), $values)) . '</div>';
+        }
+    }
+    $rows .= '<span class="ab-renamed-name">No settings saved</span><div class="ab-renamed-name">' . implode(', ', array_map($bold, $renamed['new']))
+        . ($abSettings->defaults['skip'] === 'yes' ? ' (skipped: <b>Skip new containers?</b> is Yes)' : ' (default settings)') . '</div>';
+    $extra = $abSettings->extraSchedule === 'yes' ? array_intersect(array_map('strval', array_keys($renamed['gone'])), $abSettings->extraContainers) : [];
+    $also  = $extra ? ' Set it up on the Extra schedule tab too: that schedule had ' . implode(', ', array_map($bold, $extra)) . '.' : '';
+    echo <<<HTML
+        <div class="ab-warn ab-renamed">
+            <b>Was a container renamed?</b>
+            <div class="ab-renamed-rows">$rows</div>
+            <b>Renamed:</b> set it up again below, check its place in the start order, then Save.$also<br />
+            <b>Removed for good:</b> just Save.<br />
+            <b>Coming back:</b> don't Save until it is listed below again.<br />
+            A Save deletes the old settings shown here and ends this warning.
+        </div>
+
+HTML;
+}
+
 /** Filter box and Skip all above a container list; abListTools() in settings.php drives them. No names: never saved */
 function abContainerTools(): void {
     echo <<<HTML

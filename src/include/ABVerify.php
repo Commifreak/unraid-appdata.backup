@@ -4,7 +4,7 @@ namespace unraid\plugins\AppdataBackup;
 
 require_once __DIR__ . '/ABHelper.php';
 
-/** What a failed tar --diff points to, in plain words for the log */
+/** What a failed tar run points to, in plain words for the log */
 class ABVerify {
 
     /** Lines that show the archive did not read back intact: tar's own (it names itself as started, e.g. /usr/bin/tar), gzip's and zstd's integrity errors.
@@ -14,7 +14,20 @@ class ABVerify {
     /** dmesg lines that report a hardware fault, not the MCE and EDAC lines every boot prints */
     const KERNEL_FAULT = '/\[Hardware Error\]|\bEDAC MC\d+: \d+ [CU]E\b|Memory failure: /';
 
-    /** Logs the cause $output points to, and the kernel's hardware errors to the debug log; $stopped: the container was stopped for its backup, so it did not write to what tar read */
+    /** Lines of tar -c about a file that changed under it */
+    const CHANGED = '/: (file changed as we read it|File removed before we read it|File shrank by .*)$/';
+
+    const KEPT_RUNNING = 'This container keeps running during its backup (Skip stopping of container?), so its files can change while tar reads them.';
+
+    /** Why a failed tar -c found files that changed, or '' when $output does not say they did; $stopped: the container did not run during its backup */
+    public static function changedWhileRead(array $output, bool $stopped): string {
+        if (!preg_grep(self::CHANGED, $output)) {
+            return '';
+        }
+        return $stopped ? 'This container was not running, so another program wrote to these files, such as a container that shares the folder. The debug log lists what still has files open there.' : self::KEPT_RUNNING;
+    }
+
+    /** Logs the cause $output points to, and the kernel's hardware errors to the debug log; $stopped: the container did not run during its backup, so it did not write to what tar read */
     public static function explain(array $output, bool $stopped) {
         $hint = self::hint($output, $stopped);
         if ($hint !== '') {
@@ -29,7 +42,8 @@ class ABVerify {
             return 'The archive is damaged: tar could not read it back intact. Files that change during a backup do not cause this. Check the server\'s memory (RAM) with Memtest86+, and the disks or share that hold the backups.';
         }
         if (!$stopped) {
-            return ''; // a running container can write to a file while tar reads it back, after tar checked its time stamp
+            // Contents alone may be damaged data; with snapshots on, tar reads those, not the live files
+            return !ABSnapshot::inUse() && preg_grep('/: (Mod time|Size) differs$/', $output) ? self::KEPT_RUNNING : '';
         }
 
         $found = [];

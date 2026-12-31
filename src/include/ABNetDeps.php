@@ -282,7 +282,7 @@ class ABNetDeps {
     }
 
     /** The container named by $ct's container network mode; for container:??? (Unraid's docker inspect of it failed, or it is gone) the one byId finds; null for another mode, or when none is found */
-    private static function networkMode(array $ct): ?string {
+    public static function networkMode(array $ct): ?string {
         $target = self::target((string)($ct['NetworkMode'] ?? ''));
         return $target === '???' ? self::byId($ct['Name'] ?? '') : $target;
     }
@@ -432,7 +432,7 @@ class ABNetDeps {
         if ($run !== !empty($now['State']['Running'])) {
             $code = $run ? $dockerClient->startContainer($dependent) : $dockerClient->stopContainer($dependent); // stopped: the run's start would find it running
             if ($code !== true && $run) {
-                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code.") . ' Start it from the Docker tab' . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
+                ABHelper::backupLog("'$dependent' was rebuilt but did not start: " . (self::startFailure($dependent, (string)$code) ?? "Code: $code." . ABCause::dockerStart($dependent)) . ' Start it from the Docker tab' . self::thenRebuild($behind) . '.', ABHelper::LOGLEVEL_ERR);
                 return false;
             }
             if ($code !== true) {
@@ -459,10 +459,16 @@ class ABNetDeps {
             ABHelper::backupLog("Could not restart '$dependent'$said. It uses the network of '$network', which just restarted, so restart it from the Docker tab" . self::andThen($dependent, self::containers()) . '.', ABHelper::LOGLEVEL_ERR); // down or on the old network either way: an error notifies under Errors only too
             return false;
         }
-        $hint = $tip && self::groupWouldHelp($dependent, $network) ? " To skip this restart, put '$dependent' and '$network' in one group." : '';
+        $hint = $tip && self::groupWouldHelp($dependent, $network) ? self::groupTip($dependent, $network) : '';
         ABHelper::backupLog("Restarted '$dependent': it uses the network of '$network', which just restarted.$hint");
         self::waitDelay($dependent);
         return true;
+    }
+
+    /** Names the whole Compose stack too, as one only partly in a group set by hand is not kept together (ABCompose::stacks) */
+    private static function groupTip(string $dependent, string $network): string {
+        $stacks = array_unique(array_filter([ABCompose::stackOf($dependent), ABCompose::stackOf($network)]));
+        return " To skip this restart, put '$dependent' and '$network' in one group" . ($stacks ? ", with the rest of '" . implode("' and '", $stacks) . "'" : '') . '.';
     }
 
     /** $name's autostart delay, as after the run's own starts */

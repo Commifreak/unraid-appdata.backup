@@ -20,6 +20,8 @@ class ABSettings {
     public static $unraidUserPrefsFile = "/boot/config/plugins/dockerMan/userprefs.cfg";
     public static $cronFile = 'appdata_backup.cron';
     public static $supportUrl = 'https://forums.unraid.net/topic/137710-plugin-appdatabackup/';
+    /** The plugin's page, which its notifications link to */
+    public static $mainPage = '/Settings/AB.Main';
 
     /** The settings the Extra schedule tab saves; the Settings tab's form keeps them (see storeForm) */
     const EXTRA_FIELDS = ['extraFrequency', 'extraFrequencyWeekday', 'extraFrequencyDayOfMonth', 'extraFrequencyHour', 'extraFrequencyMinute', 'extraFrequencyCustom', 'extraContainers', 'extraContainerOrder', 'extraContainerSettings', 'extraDestination', 'extraRetentionMode', 'extraDeleteBackupsOlderThan', 'extraKeepMinBackups',
@@ -45,6 +47,10 @@ class ABSettings {
     /** Per-container settings the Extra schedule tab can set for itself ('' = same as the Settings tab) */
     const EXTRA_CONTAINER_KEYS = ['backupExtVolumes', 'updateContainer', 'skipBackup', 'verifyBackup', 'ignoreBackupErrors', 'dontStop'];
 
+    /** Each per-container setting's name in the logs and in renamedContainers() */
+    const CONTAINER_LABELS = ['skip' => 'Skip', 'group' => 'Group', 'backupExtVolumes' => 'External volumes', 'updateContainer' => 'Update after backup', 'exclude' => 'Exclusions', 'skipBackup' => 'Skip backup',
+        'verifyBackup' => 'Verify', 'ignoreBackupErrors' => 'Ignore errors', 'dontStop' => 'Skip stopping'];
+
     /** Why the last storeForm kept Skip new containers? as saved (settings.php shows it); null when it did not */
     public static ?string $skipKeptWhy = null;
 
@@ -52,6 +58,8 @@ class ABSettings {
     public static array $unreadable = [];
     /** Whether the last new ABSettings() could not read config.json at all, as against reading it as no settings */
     private static bool $fileUnread = false;
+    /** The saved containerSettings rows the constructor dropped, as Docker listed no such container, and the names of those it kept (see renamedContainers) */
+    private array $droppedRows = [], $savedNames = [];
     /** Why storeForm() stored nothing: the saved settings could not be read to keep the rest, or config.json could not be written */
     const NOT_READ = 'read', NOT_WRITTEN = 'written';
     /** What both tabs show for NOT_WRITTEN */
@@ -172,6 +180,8 @@ class ABSettings {
     public array $containerSettings = [];
     /** 'custom' (also any value but 'unraid') starts containers in the saved containerOrder list; 'unraid' in the Docker tab's order */
     public string $containerOrderMode = 'custom';
+    /** 'yes' starts Compose containers after the ones they depend on, whichever order containerOrderMode picks, and keeps stacks together as groups when containers are backed up one at a time (ABCompose) */
+    public string $composeOrder = 'no';
     public array $containerOrder = [];
     public array $containerGroupOrder = [];
     public string $preRunScript = '';
@@ -222,6 +232,7 @@ class ABSettings {
             $dockerClient = new \DockerClient();
             foreach ($this->containerSettings as $name => $settings) {
                 if (!$dockerClient->doesContainerExist($name)) {
+                    $this->droppedRows[$name] = $settings;
                     unset($this->containerSettings[$name]);
                     $sortKey = array_search($name, $this->containerOrder);
                     if ($sortKey !== false) {
@@ -229,6 +240,7 @@ class ABSettings {
                     }
                 }
             }
+            $this->savedNames = array_keys($this->containerSettings);
         }
     }
 
@@ -559,8 +571,8 @@ class ABSettings {
         return $post;
     }
 
-    /** Names of the containers Docker has, dead and unreadable ones too (getDockerContainers leaves those out from Unraid 7.2); null when Docker is stopped or did not answer with a whole list */
-    private static function dockerNames() {
+    /** Docker's containers as name => labels, dead and unreadable ones too (getDockerContainers leaves those out from Unraid 7.2); null when Docker is stopped or did not answer with a whole list */
+    public static function dockerLabels(): ?array {
         if (!ABHelper::isDockerRunning()) {
             return null;
         }
@@ -573,14 +585,21 @@ class ABSettings {
         if ($status !== true || !is_array($list)) { // true: HTTP 2xx (DockerClient::$codes)
             return null;
         }
-        $names = [];
+        $labels = [];
         foreach ($list as $ct) {
+            $ct = (array)$ct;
             // Its own name: a link alias ("/app/redis") has a second slash, and docker ps leaves it out too
-            if ($own = preg_grep('#^/[^/]+$#', (array)(((array)$ct)['Names'] ?? []))) {
-                $names[] = substr(reset($own), 1);
+            if ($own = preg_grep('#^/[^/]+$#', (array)($ct['Names'] ?? []))) {
+                $labels[substr(reset($own), 1)] = (array)($ct['Labels'] ?? []);
             }
         }
-        return $names;
+        return $labels;
+    }
+
+    /** The names in dockerLabels(), or its null */
+    private static function dockerNames(): ?array {
+        $labels = self::dockerLabels();
+        return $labels === null ? null : array_map('strval', array_keys($labels)); // a numeric name is an int key
     }
 
     /** Settings tab: puts back what the page could not draw of a container Docker still has (of every one when its list cannot be read): its saved row, and its places in the start order and its group's */
@@ -669,7 +688,8 @@ class ABSettings {
             }
         }
 
-        $settings['group'] = self::groupName($settings['group']);
+        $group             = self::groupName($this->containerSettings[$name]['group'] ?? ''); // as saved: '0' is a name, and empty() above took it for none
+        $settings['group'] = $group !== '' ? $group : ABCompose::stackOf((string)$name);
 
         return $settings;
     }
@@ -689,11 +709,11 @@ class ABSettings {
         foreach ($this->containerSettings as $container => $setting) {
             $containersettings = $this->getContainerSpecificSettings($container);
             $group             = $containersettings['group'];
-            if (!empty($group)) {
+            if ($group !== '') {
                 $groups[$group][] = $container;
             }
         }
-        if (!empty($filter) && isset($groups[$filter])) {
+        if ($filter !== false && isset($groups[$filter])) {
             return $groups[$filter];
         }
         return $groups;
@@ -804,7 +824,7 @@ class ABSettings {
             'Destination' => $run->destination,
             'Retention'   => ABRetention::describe($run),
             'Containers'  => $this->extraContainers ? implode(', ', $this->extraContainers) : 'none',
-            'Start order' => $this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab'),
+            'Start order' => ($this->containerOrderMode === 'unraid' ? 'Docker tab' : ($this->extraContainerOrder ? 'own' : 'Settings tab')) . ($this->composeOrder !== 'yes' ? '' : ($run->backupMethod === 'oneAfterTheOther' ? ', Compose stacks together' : ', then Compose depends_on')),
         ];
         foreach (self::EXTRA_SAME_AS as $mainKey => $extraKey) {
             $value                     = (string)$run->$mainKey;
@@ -826,7 +846,7 @@ class ABSettings {
             $settings[$defaultLabels[$key]] = ($this->$field !== '' ? $this->$field . ' (own)' : 'per container, else ' . $this->defaults[$key] . ' (Settings tab)');
         }
 
-        $containerLabels = array_combine(self::EXTRA_CONTAINER_KEYS, ['External volumes', 'Update after backup', 'Skip backup', 'Verify', 'Ignore errors', 'Skip stopping']);
+        $containerLabels = array_intersect_key(self::CONTAINER_LABELS, array_flip(self::EXTRA_CONTAINER_KEYS));
         $overrides       = [];
         foreach ($this->extraContainers as $name) {
             $own = $this->extraContainerSettings[$name] ?? [];
@@ -860,6 +880,38 @@ class ABSettings {
         return array_values(array_diff($this->extraContainers, array_column($containers ?: [], 'Name')));
     }
 
+    /** ['gone' => name => label => values set apart from the defaults, 'new' => names without saved settings] when a container may have been renamed, else [] */
+    public function renamedContainers($containers): array {
+        $new = array_diff(array_column($this->scheduleContainers($containers) ?: [], 'Name'), $this->savedNames);
+        if (!$new || !$this->droppedRows) {
+            return [];
+        }
+        $gone = [];
+        foreach (array_diff_key($this->droppedRows, array_flip(self::dockerNames() ?? array_column($containers, 'Name'))) as $name => $row) {
+            foreach (array_intersect_key($row, self::CONTAINER_LABELS) as $key => $value) {
+                if ($value !== '' && $value !== [] && $value != $this->defaults[$key]) {
+                    $gone[$name][self::CONTAINER_LABELS[$key]] = (array)$value;
+                }
+            }
+        }
+        return $gone ? ['gone' => $gone, 'new' => array_values($new)] : [];
+    }
+
+    /** The log's warning about renamedContainers(); '' when it has none */
+    public function renamedWarning($containers): string {
+        $renamed = $this->renamedContainers($containers);
+        if (!$renamed) {
+            return '';
+        }
+        $gone = [];
+        foreach ($renamed['gone'] as $name => $own) {
+            $gone[] = "$name (" . implode('; ', array_map(fn($label, $values) => "$label: " . implode(', ', $values), array_keys($own), $own)) . ')';
+        }
+        $but = $this->schedule === 'extra' ? ', but for what the Extra schedule tab sets' : ($this->defaults['skip'] === 'yes' ? ', so they are skipped (Skip new containers? is Yes)' : '');
+        return 'Settings are saved for containers that were not found (renamed or removed?): ' . implode(', ', $gone) . '. Containers without saved settings: ' . implode(', ', $renamed['new']) . ". They use the defaults$but."
+            . ' If you renamed one, set it up again on the Settings tab and check its place in the start order. A Save there deletes the settings of the containers not found, which ends this warning.';
+    }
+
 }
 
 // Init some default values
@@ -868,6 +920,7 @@ if (str_contains(__DIR__, 'appdata.backup.beta')) {
     ABSettings::$pluginDir  .= '.beta';
     ABSettings::$tempFolder .= '.beta';
     ABSettings::$supportUrl = 'https://forums.unraid.net/topic/136995-pluginbeta-appdatabackup/';
+    ABSettings::$mainPage   = '/Settings/AB.Beta.Main';
 }
 // When the command ends, its shell removes the PID file if it still holds that command's PID: Abort kills the PID in it, which must never be a finished command's reused one
 // Abort writes its file before it reads the PID file, so a command whose PID it missed sees the abort file here and is killed

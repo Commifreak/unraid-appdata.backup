@@ -327,6 +327,30 @@ blockquote.inline_help.ab-box {
     border-left: 3px solid #e68a00;
 }
 
+.ab-renamed {
+    margin: 0.8rem 0 2rem;
+    padding: 0.2rem 0 0.2rem 1.2rem;
+}
+
+.ab-renamed-rows {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.3rem 2rem;
+    margin-bottom: 1rem;
+}
+
+.ab-renamed-rows > span {
+    opacity: 0.7;
+}
+
+.ab-renamed-rows > div {
+    overflow-wrap: anywhere;
+}
+
+.ab-renamed-rows > .ab-renamed-name {
+    margin-top: 1rem;
+}
+
 /* :focus too: Unraid's input:focus[type=text] (0,2,1) sets outline: 0 */
 .ab-cron:invalid,
 .ab-cron:invalid:focus {
