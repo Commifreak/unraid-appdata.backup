@@ -231,7 +231,13 @@ class ABHelper {
 
         // Refresh the current container state; an unreadable one gets the same treatment as a failed stop
         $name      = $container['Name'];
+        $temporary = !empty($container['Temporary']); // from ABRunList
         $container = $dockerClient->getContainerDetails($name);
+        if (self::isEnding($container) || ($temporary && self::isGone($container))) {
+            self::backupLog("'$name' is a temporary container (docker run --rm) that is not running, so it is not backed up.");
+            self::$skipStartContainers[] = $name;
+            return false;
+        }
         if (!is_bool($container['State']['Running'] ?? null)) {
             self::backupLog("The state of '$name' cannot be read, so it is not backed up!", self::LOGLEVEL_ERR);
             self::$skipStartContainers[] = $name;
@@ -252,6 +258,9 @@ class ABHelper {
             if (self::$leftRunning[$name]) {
                 self::backupLog("NOT stopping " . $container['Name'] . " because it should be backed up WITHOUT stopping!");
                 self::$skipStartContainers[] = $container['Name'];
+                if ($temporary) {
+                    ABMounts::of($name); // kept for its backup: it may have ended by then
+                }
                 return true;
             }
 
@@ -321,6 +330,11 @@ class ABHelper {
     /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
     public static function isGone($details): bool {
         return str_starts_with((string)($details['message'] ?? ''), 'No such container');
+    }
+
+    /** True when Docker's inspect ($details) is of a temporary container (docker run --rm) that does not run: Docker still lists one for a moment while it deletes it */
+    public static function isEnding($details): bool {
+        return !empty($details['HostConfig']['AutoRemove']) && ($details['State']['Running'] ?? null) === false;
     }
 
     /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */

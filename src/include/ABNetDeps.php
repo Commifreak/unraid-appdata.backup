@@ -109,7 +109,7 @@ class ABNetDeps {
     public static function removed(string $name, ?array $before): void {
         global $allContainers;
         if (!array_filter($allContainers ?: [], fn($ct) => self::target((string)($ct['NetworkMode'] ?? '')) !== null)) {
-            return; // none, in or out of the schedule, used another's network when the run began; a list now empty would read as a failed one
+            return; // none, in or out of the schedule, used another's network in the run's list; a list now empty would read as a failed one
         }
         $old = self::idBefore($name, $before);
         if ($old !== null) {
@@ -118,7 +118,7 @@ class ABNetDeps {
         self::reportNetworkDown($name, 'rebuild', 'was removed by its update and not created again');
     }
 
-    /** $name's Id before the run's update: Docker's inspect, else Unraid's list read when the run began (its first 12 characters) */
+    /** $name's Id before the run's update: Docker's inspect, else the one in the run's list (its first 12 characters) */
     private static function idBefore(string $name, ?array $before): ?string {
         global $dockerContainers;
         return $before['Id'] ?? array_column($dockerContainers ?: [], 'Id', 'Name')[$name] ?? null;
@@ -140,7 +140,8 @@ class ABNetDeps {
                 ABHelper::setCurrentContainerName(['Name' => $name, 'isGroup' => false]);
                 continue;
             }
-            $now   = $dockerClient->getContainerDetails($ct['Name'])['State'] ?? $ct; // earlier restarts and delays take time; the list's answer if this read fails
+            $now   = $dockerClient->getContainerDetails($ct['Name']); // earlier restarts and delays take time
+            $now   = ABHelper::isGone($now) ? [] : ($now['State'] ?? $ct); // the list's answer if this read failed
             $stale = self::stale($ct['Name'], $name);
             if (empty($now['Running'])) {
                 ABHelper::backupLog("Not restarting '{$ct['Name']}': it stopped after the container list was read.", ABHelper::LOGLEVEL_DEBUG);
@@ -267,10 +268,10 @@ class ABNetDeps {
         return empty($all[$network]['Running']) ? "'$network', whose network it uses, is not running." : null;
     }
 
-    /** $name as Docker listed it when the run began, for a list read now that lacks it or shows container:??? for it */
+    /** $name as it is in the run's list, for a list read now that lacks it or shows container:??? for it */
     private static function atRunStart(string $name): array {
         global $allContainers;
-        ABHelper::backupLog("Docker's container list now lacks '$name' or cannot name its network container: its network mode is taken from the list read when the run began.", ABHelper::LOGLEVEL_DEBUG);
+        ABHelper::backupLog("Docker's container list now lacks '$name' or cannot name its network container: its network mode is taken from the list read earlier.", ABHelper::LOGLEVEL_DEBUG);
         return array_column($allContainers ?: [], null, 'Name')[$name] ?? [];
     }
 
@@ -292,7 +293,7 @@ class ABNetDeps {
         return str_starts_with($mode, 'container:') ? substr($mode, strlen('container:')) : null;
     }
 
-    /** The container holding the Id $name's network mode points at, or the one this run recreated from it; when Docker cannot be read, the one the list read when the run began names; null when none names one */
+    /** The container holding the Id $name's network mode points at, or the one this run recreated from it; when Docker cannot be read, the one the run's list names; null when none names one */
     private static function byId(string $name): ?string {
         if (isset(self::$named[$name])) {
             return self::$named[$name];
@@ -322,7 +323,7 @@ class ABNetDeps {
         return $ct === false ? false : self::target((string)($ct['HostConfig']['NetworkMode'] ?? ''));
     }
 
-    /** The container whose network $name used when the run began, as the list read then names it; null when it named none */
+    /** The container whose network $name uses in the run's list; null when that names none */
     private static function runStartNetwork(string $name): ?string {
         $then = self::target((string)(self::atRunStart($name)['NetworkMode'] ?? ''));
         return $then !== '???' ? $then : null;
