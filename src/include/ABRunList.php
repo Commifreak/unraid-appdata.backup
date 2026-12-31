@@ -32,7 +32,7 @@ class ABRunList {
         $now = self::now();
         if ($now === null) {
             if (!self::$before && !ABHelper::isDockerRunning()) {
-                return []; // Docker was stopped all along, or had no containers: see noneLeft()
+                return []; // Docker is stopped, and none was seen before the script: see noneLeft()
             }
             self::fail("Docker's containers could not be read, so none of them is backed up!");
             return null;
