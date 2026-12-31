@@ -43,6 +43,10 @@ class ABHelper {
         self::LOGLEVEL_ERR  => '❌'
     ];
     public static $errorOccured = false;
+
+    /** Whether the run made a container's archive, and the names of the temporary containers that ended before their turn: ABRunList::noneBackedUp() */
+    public static bool $archiveMade = false;
+    public static array $endedBeforeTurn = [];
     private static array $currentContainerName = [];
 
     public static $targetLogLevel = '';
@@ -235,7 +239,7 @@ class ABHelper {
         $container = $dockerClient->getContainerDetails($name);
         if (self::isEnding($container) || ($temporary && self::isGone($container))) {
             self::backupLog("'$name' is a temporary container (docker run --rm) that is not running, so it is not backed up.");
-            self::$skipStartContainers[] = $name;
+            self::$skipStartContainers[] = self::$endedBeforeTurn[] = $name;
             return false;
         }
         if (!is_bool($container['State']['Running'] ?? null)) {
@@ -703,6 +707,7 @@ class ABHelper {
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
         }
+        self::$archiveMade = true;
         if ($resultcode > 0 && self::abortRequested()) {
             self::backupLog("The abort stopped tar.");
             return false;

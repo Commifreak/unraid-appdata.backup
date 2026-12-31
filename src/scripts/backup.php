@@ -188,9 +188,8 @@ if (empty($sortedStopContainers) && $abSettings->schedule === 'extra') {
     ABHelper::$errorOccured = true;
     goto end;
 }
-$missesSome = ABRunList::noneLeft($abLoaded, $abSettings, $allContainers, $dockerContainers);
 if (empty($sortedStopContainers)) {
-    if (!$missesSome) {
+    if (!ABRunList::noneBackedUp($abLoaded, $abSettings, $dockerContainers)) {
         ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
     }
     goto continuationForAll;
@@ -280,6 +279,7 @@ if ($preBackupRet === 2) {
     ABHelper::backupLog("preBackup script decided to skip backup.");
 } else {
     ABHelper::doBackupMethod($abSettings->backupMethod);
+    ABRunList::noneBackedUp($abLoaded, $abSettings, $dockerContainers);
 }
 
 
