@@ -45,7 +45,7 @@ class ABSettings {
     /** Per-container settings the Extra schedule tab can set for itself ('' = same as the Settings tab) */
     const EXTRA_CONTAINER_KEYS = ['backupExtVolumes', 'updateContainer', 'skipBackup', 'verifyBackup', 'ignoreBackupErrors', 'dontStop'];
 
-    /** Each per-container setting's name in the logs */
+    /** Each per-container setting's name in the logs and in renamedWarning() */
     const CONTAINER_LABELS = ['skip' => 'Skip', 'group' => 'Group', 'backupExtVolumes' => 'External volumes', 'updateContainer' => 'Update after backup', 'exclude' => 'Exclusions', 'skipBackup' => 'Skip backup',
         'verifyBackup' => 'Verify', 'ignoreBackupErrors' => 'Ignore errors', 'dontStop' => 'Skip stopping'];
 
@@ -878,7 +878,7 @@ class ABSettings {
         return array_values(array_diff($this->extraContainers, array_column($containers ?: [], 'Name')));
     }
 
-    /** Names this schedule's containers without saved settings, one of which may be a renamed one, and the settings saved for those that are gone; '' without both */
+    /** Warns that one of this schedule's containers without saved settings may be a renamed one: names them, and each container that is gone with what it had set apart from the defaults; '' without both */
     public function renamedWarning($containers): string {
         $new = array_diff(array_column($this->scheduleContainers($containers) ?: [], 'Name'), $this->savedNames);
         if (!$new || !$this->droppedRows) {
@@ -894,7 +894,7 @@ class ABSettings {
         if (!$gone) {
             return '';
         }
-        $but = $this->schedule === 'extra' ? ', but for what the Extra schedule tab sets' : ($this->defaults['skip'] === 'yes' ? ', so they are not backed up (Skip new containers? is Yes)' : '');
+        $but = $this->schedule === 'extra' ? ', but for what the Extra schedule tab sets' : ($this->defaults['skip'] === 'yes' ? ', so they are skipped (Skip new containers? is Yes)' : '');
         return 'Settings are saved for containers that were not found (renamed or removed?): ' . implode(', ', $gone) . '. Containers without saved settings: ' . implode(', ', $new) . ". They use the defaults$but."
             . ' If you renamed one, set it up again on the Settings tab and check its place in the start order. A Save there deletes the settings of the containers not found, which ends this warning.';
     }
