@@ -189,7 +189,9 @@ if (empty($sortedStopContainers)) {
         ABHelper::$errorOccured = true;
         goto end;
     }
-    ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
+    if (!ABRunList::noneLeft($abLoaded, $allContainers, $dockerContainers)) {
+        ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
+    }
     goto continuationForAll;
 }
 

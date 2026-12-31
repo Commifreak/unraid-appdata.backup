@@ -32,7 +32,7 @@ class ABRunList {
         $now = self::now();
         if ($now === null) {
             if (!self::$before && !ABHelper::isDockerRunning()) {
-                return []; // Docker was stopped all along, or had no containers
+                return []; // Docker was stopped all along, or had no containers: see noneLeft()
             }
             self::fail("Docker's containers could not be read, so none of them is backed up!");
             return null;
@@ -116,6 +116,23 @@ class ABRunList {
     /** The extra schedule's containers that Docker does not have and read() did not explain */
     public static function missing(ABSettings $settings, ?array $containers): array {
         return $containers === null ? [] : array_diff($settings->scheduleMissing($containers), array_keys(self::$before ?? []), self::$unread);
+    }
+
+    /** Fails a main run without containers ($handled, from read()'s $containers) that should back up some with saved settings: retention would count its set as a good one and delete the sets that hold them. False when it misses none, or the lines before named them */
+    public static function noneLeft(ABSettings $loaded, ?array $containers, array $handled): bool {
+        if ($handled || $containers === null) {
+            return false;
+        }
+        $names    = array_diff($loaded->savedContainers(), array_column($containers, 'Name'), array_keys(self::$before ?? []), self::$unread);
+        $settings = self::settings(clone $loaded, '', array_map(fn($name) => ['Name' => $name], $names));
+        $names    = implode(', ', array_filter($names, fn($name) => self::wanted($settings, $name)));
+        if ($names === '') {
+            return false;
+        }
+        self::fail(ABHelper::isDockerRunning()
+            ? "Docker has no containers to back up, but these have saved settings: $names. If they are gone for good, a Save on the Settings tab deletes their settings, which ends this error."
+            : "Docker is not running, so these containers with saved settings are not backed up: $names. If Docker is meant to be off, the Backup type Flash only ends this error; it backs up the flash drive alone.");
+        return true;
     }
 
     /** Name => container as Docker has them now, past DockerClient's cache; null when Docker could not be read. Tried again while Docker's own list of names fails or has one that is not read */

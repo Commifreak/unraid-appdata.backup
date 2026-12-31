@@ -889,6 +889,11 @@ class ABSettings {
         return isset($this->savedRows[$name]) || ($this->schedule === 'extra' && in_array($name, $this->extraContainers, true));
     }
 
+    /** The names of the containers the Settings tab has saved settings for, also of those Docker did not list on loading */
+    public function savedContainers(): array {
+        return array_map('strval', array_keys($this->savedRows));
+    }
+
     /** ['gone' => name => label => values set apart from the defaults, 'new' => names without saved settings] when a container may have been renamed, else [] */
     public function renamedContainers($containers): array {
         $new = array_diff(array_column($this->scheduleContainers($containers) ?: [], 'Name'), $this->savedNames);
