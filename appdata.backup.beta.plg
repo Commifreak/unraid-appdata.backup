@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.31b1">
-        <!ENTITY sha256    "8c4f5e3f0049a18a0b7995d7ec244990f236099114e967d174a368d438745034">
+        <!ENTITY version   "2026.12.31b2">
+        <!ENTITY sha256    "5ff0a81bd305076382319043659ea345b42c697ba1596fdc386f3e4df3a5db3a">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,9 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2026.12.31b2
+- 🔧 The Settings tab's warning about a renamed container is easier to read: one row per lost setting, and what to do if the container was renamed, removed for good or is coming back
+- 🩹 Fix the beta's notifications opening the stable plugin's page
 ###2026.12.31b1
 - ➕ The log and the Settings tab now warn when a container with its own settings is gone and another has none saved, as after a rename. The warning lists the old settings, so you can set them again
 ###2026.12.23b2
