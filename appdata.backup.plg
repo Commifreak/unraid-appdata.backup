@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2026.12.31">
-        <!ENTITY sha256    "45c63455012a94db86616203b530ba6d33d4ca2e45d6fb0fa6f92b5f07f0687e">
+        <!ENTITY version   "2027.01.02">
+        <!ENTITY sha256    "bcbdcf20c0035cec180f51a77a186d5b2e9157255060d173e7c2422780ab7f63">
         <!ENTITY launch    "Settings/AB.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,13 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+
+###2027.01.02
+- 🩹 Fix the backup failing when a temporary container (`docker run --rm`) ends during the Pre-run script (chodeus)
+- 🩹 Fix a run stopping temporary containers, so that Docker deleted them. To back one up, set "Skip stopping of container?" to Yes (chodeus)
+- 🩹 Fix a run that backed up none of its containers, such as with Docker off, counting as good (chodeus)
+- 🩹 Fix a container without an archive counting as backed up with "Ignore errors during backup?" on Yes (chodeus)
+- 🔧 A new container that the Pre-run script creates is left alone, unless it has saved settings (chodeus)
 
 ###2026.12.31
 - ➕ New "Keep Compose stacks together?" setting, off by default: Compose containers start in their `depends_on` order and stop in reverse (chodeus)
