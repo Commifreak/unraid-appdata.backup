@@ -102,9 +102,21 @@ if (!isset($config['restoreItem']['containers'])) {
         $installed    = array_column($dockerClient->getDockerContainers() ?: [], null, 'Name');
     }
     foreach ($config['restoreItem']['containers'] as $container => $on) {
-        $name       = preg_replace(ABHelper::ARCHIVE_PATTERN, '', $container);
-        $wasRunning = !empty($installed[$name]['Running']);
+        $name = preg_replace(ABHelper::ARCHIVE_PATTERN, '', $container);
         ABHelper::backupLog("Restoring $container");
+
+        $ct         = empty($installed[$name]['Running']) ? null : ABHelper::inspect($name); // as it is now: it may have ended during the restores before it
+        $wasRunning = !empty($ct['State']['Running']);
+        if ($ct === false) {
+            ABHelper::backupLog("The state of '$name' cannot be read, so it is not stopped and not restored!", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            continue;
+        }
+        if ($wasRunning && !empty($ct['HostConfig']['AutoRemove'])) {
+            ABHelper::backupLog("'$name' is a temporary container (docker run --rm), which Docker deletes when it stops, so it is left running and not restored! To restore it, stop it yourself, run this restore again, then start it with your docker run command.", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            continue;
+        }
 
         if ($wasRunning) {
             ABHelper::backupLog("Stopping $name for its restore... ", ABHelper::LOGLEVEL_INFO, false);

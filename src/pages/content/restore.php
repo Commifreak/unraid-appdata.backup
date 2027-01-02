@@ -28,7 +28,7 @@ if (!ABHelper::isArrayOnline()) {
 <ul>
     <li>Create your docker containers</li>
 </ul>
-<p>Containers restored to their original folders are stopped for their restore if they run, and started again afterwards.</p>
+<p>Containers restored to their original folders are stopped for their restore if they run, and started again afterwards. A temporary container (docker run --rm) that runs is not restored, as Docker deletes it when it stops.</p>
 
 <form id="restoreForm">
 
@@ -116,7 +116,7 @@ if (!ABHelper::isArrayOnline()) {
             </div>
             <div class="ab-restore-list">
                 <dl class="ab-restore-list-head"><dt><b>Restore containers</b></dt><dd><span class="ab-pick"><a href="#" data-target="restoreContainersDD" data-checked="1">All</a> / <a href="#" data-target="restoreContainersDD" data-checked="0">None</a></span></dd></dl>
-                <blockquote class='inline_help'><p>Extracts each container's data back where it came from, or into the custom destination. Files in the backup replace the existing ones; other files are left as they are. A running container is stopped for its restore and started again, unless a custom destination is set.</p></blockquote>
+                <blockquote class='inline_help'><p>Extracts each container's data back where it came from, or into the custom destination. Files in the backup replace the existing ones; other files are left as they are. Unless a custom destination is set, a running container is stopped for its restore and started again, and a running temporary one (docker run --rm) is not restored, as Docker deletes it when it stops.</p></blockquote>
                 <div class="ab-checklist" id="restoreContainersDD"></div>
             </div>
         </div>
@@ -247,7 +247,8 @@ if (!ABHelper::isArrayOnline()) {
             var one = containers.length === 1;
             text += '<br><br>' + containers.length + (one ? ' container ' : ' containers ')
                 + (custom && custom !== '/' ? 'into ' + abEscape(custom) + '.'
-                    : (one ? 'to its original folder. If it runs, it is stopped for its restore and started again.' : 'to their original folders. Running ones are stopped for their restore and started again.'));
+                    : (one ? 'to its original folder. If it runs, it is stopped for its restore and started again.' : 'to their original folders. Running ones are stopped for their restore and started again.')
+                        + ' A temporary one (docker run --rm) that runs is not restored.');
         }
         var newer = containers.filter(function (name) {
             return abRestoreInfo.newer && abRestoreInfo.newer[name] != null;
