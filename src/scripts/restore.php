@@ -100,13 +100,31 @@ if (!isset($config['restoreItem']['containers'])) {
         require_once '/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php';
         $dockerClient = new DockerClient();
         $installed    = array_column($dockerClient->getDockerContainers() ?: [], null, 'Name');
+        if (!$installed && ABHelper::isDockerRunning() && ABSettings::dockerNames() !== []) { // []: Docker has none yet, as on a new server
+            ABHelper::backupLog("Docker did not list its containers, so running ones cannot be stopped first: no container is restored! Run this restore again once the Docker tab shows them.", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            $config['restoreItem']['containers'] = [];
+        }
     }
     foreach ($config['restoreItem']['containers'] as $container => $on) {
-        $name       = preg_replace(ABHelper::ARCHIVE_PATTERN, '', $container);
-        $wasRunning = !empty($installed[$name]['Running']);
+        $name = preg_replace(ABHelper::ARCHIVE_PATTERN, '', $container);
         ABHelper::backupLog("Restoring $container");
 
-        if ($wasRunning) {
+        $ct = empty($installed[$name]['Running']) ? null : ABHelper::inspect($name);
+        if ($ct === false) {
+            ABHelper::backupLog("The state of '$name' cannot be read, so it is not stopped and not restored!", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            continue;
+        }
+        $running = !empty($ct['State']['Running']); // now: the restores before it can have made it exit
+        if ($running && !empty($ct['HostConfig']['AutoRemove'])) {
+            ABHelper::backupLog("'$name' is a temporary container (docker run --rm), which Docker deletes when it stops, so it is left running and not restored! To restore it, stop it yourself, run this restore again, then start it with your docker run command.", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            continue;
+        }
+
+        $wasRunning = $ct !== null && !ABHelper::isEnding($ct); // at the start of the restore, and Docker still has it
+        if ($running) {
             ABHelper::backupLog("Stopping $name for its restore... ", ABHelper::LOGLEVEL_INFO, false);
             $stopped = ABHelper::stopRunning($name);
             if ($stopped === null) {
