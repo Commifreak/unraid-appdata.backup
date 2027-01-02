@@ -100,6 +100,11 @@ if (!isset($config['restoreItem']['containers'])) {
         require_once '/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php';
         $dockerClient = new DockerClient();
         $installed    = array_column($dockerClient->getDockerContainers() ?: [], null, 'Name');
+        if (!$installed && ABHelper::isDockerRunning() && ABSettings::dockerNames() !== []) { // []: Docker has none yet, as on a new server
+            ABHelper::backupLog("Docker did not list its containers, so running ones cannot be stopped first: no container is restored! Run this restore again once the Docker tab shows them.", ABHelper::LOGLEVEL_ERR);
+            $restoreFailed = true;
+            $config['restoreItem']['containers'] = [];
+        }
     }
     foreach ($config['restoreItem']['containers'] as $container => $on) {
         $name = preg_replace(ABHelper::ARCHIVE_PATTERN, '', $container);
