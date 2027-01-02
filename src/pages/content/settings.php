@@ -478,7 +478,7 @@ if (($code ?? 0) != 0) {
             </dd>
         </dl>
         <blockquote class='inline_help'>
-            <p>Logs tar errors as info instead of failing the run, so the set isn't marked failed and old sets still get deleted. The affected archive may be incomplete and gets no checksum.</p>
+            <p>Logs tar errors as info instead of failing the run, so the set isn't marked failed and old sets still get deleted. The affected archive may be incomplete and gets no checksum. If tar made no archive, or an empty one, the run still fails.</p>
         </blockquote>
 
         <dl>
@@ -670,7 +670,7 @@ if (($code ?? 0) != 0) {
                 'exclude' => 'Left out of this container\'s archive: one path or pattern per line, such as <code>/mnt/user/appdata/plex/Cache</code> or <code>*.log</code>. Write paths the way the volume is mapped (<code>/mnt/cache/…</code> or <code>/mnt/user/…</code>). Listing a whole volume leaves that volume out.',
                 'skipBackup' => 'Stops and starts this container with the others but doesn\'t back it up, for a container that has to be down while the others are backed up. With <b>Skip stopping of container?</b> on, it isn\'t stopped either.',
                 'verify' => 'Overrides <b>Verify Backup?</b> in Advanced settings for this container. With No its archive isn\'t checked and gets no checksum.',
-                'ignoreErrors' => 'Overrides <b>Ignore errors during backup?</b> in Advanced settings for this container. With Yes, a tar error here is logged as info and doesn\'t fail the run.',
+                'ignoreErrors' => 'Overrides <b>Ignore errors during backup?</b> in Advanced settings for this container. With Yes, a tar error here is logged as info and doesn\'t fail the run, unless tar made no archive or an empty one.',
                 'dontStop' => 'Leaves this container running while it is backed up. Not recommended: files that change during the backup can leave a broken archive. <b>Use standard</b> follows Advanced settings.',
             ];
 

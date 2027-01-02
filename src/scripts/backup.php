@@ -9,6 +9,7 @@ use unraid\plugins\AppdataBackup\ABCompose;
 use unraid\plugins\AppdataBackup\ABHelper;
 use unraid\plugins\AppdataBackup\ABIntegrity;
 use unraid\plugins\AppdataBackup\ABRetention;
+use unraid\plugins\AppdataBackup\ABRunList;
 use unraid\plugins\AppdataBackup\ABSettings;
 use unraid\plugins\AppdataBackup\ABStatus;
 use unraid\plugins\AppdataBackup\ABSnapshot;
@@ -23,6 +24,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once("/usr/local/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php");
 require_once dirname(__DIR__) . '/include/ABHelper.php';
+require_once dirname(__DIR__) . '/include/ABRunList.php';
 require_once dirname(__DIR__) . '/include/ABStatus.php';
 
 set_error_handler("unraid\plugins\AppdataBackup\ABHelper::errorHandler");
@@ -64,7 +66,7 @@ if (!file_exists(ABSettings::getConfigPath())) {
     goto end;
 }
 
-$abSettings = new ABSettings();
+$abLoaded = $abSettings = new ABSettings();
 if (in_array('extra', $runArgs, true)) {
     ABHelper::$targetLogLevel = $abSettings->forSchedule('extra')->notification; // the errors below notify at this run's level; loading the settings set the Settings tab's
 }
@@ -106,6 +108,8 @@ ABSteps::start('Preparing');
 $setTime       = new DateTime();
 $abDestination = ABHelper::freeSetFolder($abSettings->destination, $setTime);
 
+$dockerClient = new DockerClient(); // ABHelper::inspect() reads this global
+ABRunList::remember($abSettings);
 ABHelper::handlePrePostScript($abSettings->preRunScript, 'pre-run', $abDestination);
 
 if (!ABHelper::destinationUsable($abSettings->destination)) {
@@ -156,17 +160,17 @@ if ($abSettings->flashOnly()) {
     goto continuationForAll;
 }
 
-$dockerClient     = new DockerClient();
-$allContainers    = $dockerClient->getDockerContainers();
+$allContainers    = ABRunList::read($abLoaded, $abSettings->schedule);
 if (!$allContainers && !ABHelper::isDockerRunning()) {
-    ABHelper::backupLog("Docker is not running, so the run finds no containers."); // info: the lines below warn
+    ABHelper::backupLog("Docker is not running, so the run finds no containers."); // info: the lines around it warn
 }
-$dockerContainers = $abSettings->scheduleContainers($allContainers);
-$missing          = $abSettings->scheduleMissing($allContainers);
+$abSettings       = ABRunList::settings($abLoaded, $abSettings->schedule, $allContainers);
+$dockerContainers = ABRunList::handled($abSettings, $allContainers);
+$missing          = ABRunList::missing($abSettings, $allContainers);
 if ($missing) {
     ABHelper::backupLog("Included in the extra schedule but not found (renamed or removed?): " . implode(', ', $missing), ABHelper::LOGLEVEL_WARN);
 }
-if (($renamed = $abSettings->renamedWarning($allContainers)) !== '') {
+if (($renamed = $abSettings->renamedWarning($dockerContainers)) !== '') {
     ABHelper::backupLog($renamed, ABHelper::LOGLEVEL_WARN);
 }
 
@@ -178,14 +182,16 @@ $followsCompose        = $dockerContainers && $abSettings->composeOrder === 'yes
 $sortedStartContainers = ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder);
 $sortedStopContainers  = ABHelper::sortContainers($dockerContainers ?: [], $abSettings->containerOrder, true);
 
+if (empty($sortedStopContainers) && $abSettings->schedule === 'extra') {
+    // An empty set would count as a good one, and retention would delete the real extra backups
+    ABHelper::backupLog("None of the extra schedule's containers can be backed up: they are gone, unreadable, temporary or set to skip!", ABHelper::LOGLEVEL_ERR);
+    ABHelper::$errorOccured = true;
+    goto end;
+}
 if (empty($sortedStopContainers)) {
-    if ($abSettings->schedule === 'extra') {
-        // An empty set would count as a good one, and retention would delete the real extra backups
-        ABHelper::backupLog("None of the extra schedule's containers can be backed up: they are gone or set to skip!", ABHelper::LOGLEVEL_ERR);
-        ABHelper::$errorOccured = true;
-        goto end;
+    if (!ABRunList::noneBackedUp($abLoaded, $abSettings, $allContainers, $dockerContainers)) {
+        ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
     }
-    ABHelper::backupLog(empty($dockerContainers) ? "There are no docker containers to back up!" : "There are no docker containers (after sorting) to back up!", ABHelper::LOGLEVEL_WARN);
     goto continuationForAll;
 }
 
@@ -273,6 +279,7 @@ if ($preBackupRet === 2) {
     ABHelper::backupLog("preBackup script decided to skip backup.");
 } else {
     ABHelper::doBackupMethod($abSettings->backupMethod);
+    ABRunList::noneBackedUp($abLoaded, $abSettings, $allContainers, $dockerContainers);
 }
 
 

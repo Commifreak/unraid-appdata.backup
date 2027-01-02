@@ -43,6 +43,10 @@ class ABHelper {
         self::LOGLEVEL_ERR  => '❌'
     ];
     public static $errorOccured = false;
+
+    /** Whether the run made a container's archive, and the names of the temporary containers that ended before their turn: ABRunList::noneBackedUp() */
+    public static bool $archiveMade = false;
+    public static array $endedBeforeTurn = [];
     private static array $currentContainerName = [];
 
     public static $targetLogLevel = '';
@@ -231,7 +235,13 @@ class ABHelper {
 
         // Refresh the current container state; an unreadable one gets the same treatment as a failed stop
         $name      = $container['Name'];
+        $temporary = !empty($container['Temporary']); // from ABRunList
         $container = $dockerClient->getContainerDetails($name);
+        if (self::isEnding($container) || ($temporary && self::isGone($container))) {
+            self::backupLog("'$name' is a temporary container (docker run --rm) that is not running, so it is not backed up.");
+            self::$skipStartContainers[] = self::$endedBeforeTurn[] = $name;
+            return false;
+        }
         if (!is_bool($container['State']['Running'] ?? null)) {
             self::backupLog("The state of '$name' cannot be read, so it is not backed up!", self::LOGLEVEL_ERR);
             self::$skipStartContainers[] = $name;
@@ -252,6 +262,9 @@ class ABHelper {
             if (self::$leftRunning[$name]) {
                 self::backupLog("NOT stopping " . $container['Name'] . " because it should be backed up WITHOUT stopping!");
                 self::$skipStartContainers[] = $container['Name'];
+                if ($temporary) {
+                    ABMounts::of($name); // kept for its backup: it may have ended by then
+                }
                 return true;
             }
 
@@ -321,6 +334,11 @@ class ABHelper {
     /** True when Docker's inspect ($details, from getContainerDetails) says it has no such container: Docker's 404, never a failed read */
     public static function isGone($details): bool {
         return str_starts_with((string)($details['message'] ?? ''), 'No such container');
+    }
+
+    /** True when Docker's inspect ($details) is of a temporary container (docker run --rm) that does not run: Docker still lists one for a moment while it deletes it */
+    public static function isEnding($details): bool {
+        return !empty($details['HostConfig']['AutoRemove']) && ($details['State']['Running'] ?? null) === false;
     }
 
     /** Docker's inspect of $name (or an Id); null when Docker has no such container, false when it could not be read */
@@ -689,12 +707,15 @@ class ABHelper {
         if (ABSnapshot::setupFailed($resultcode, $output)) {
             return false;
         }
+        $made              = is_file($destination) && filesize($destination) > 0; // a full destination can leave none, or an empty one
+        self::$archiveMade = self::$archiveMade || $made;
         if ($resultcode > 0 && self::abortRequested()) {
             self::backupLog("The abort stopped tar.");
             return false;
         }
         if ($resultcode > 0) {
-            self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $containerSettings['ignoreBackupErrors'] == 'yes' ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
+            $ignored = $made && $containerSettings['ignoreBackupErrors'] == 'yes';
+            self::backupLog("tar creation failed! Tar said: " . implode('; ', $output), $ignored ? self::LOGLEVEL_INFO : self::LOGLEVEL_ERR);
 
             if (($hint = ABVerify::changedWhileRead($output, empty(self::$leftRunning[$container['Name']]))) !== '') {
                 self::backupLog($hint); // info, not error: the failure line already sent the notification
@@ -708,7 +729,7 @@ class ABHelper {
             }
 
             ABIntegrity::$unverified[] = basename($destination); // kept despite the failure, so it gets no checksum
-            return $whole && $containerSettings['ignoreBackupErrors'] == 'yes';
+            return $whole && $ignored;
         }
 
         $size    = filesize($destination);
