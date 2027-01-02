@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
         <!ENTITY name      "appdata.backup.beta">
         <!ENTITY author    "Robin Kluth">
-        <!ENTITY version   "2027.01.01b1">
-        <!ENTITY sha256    "f7b2cd53e4a5ab21be7dc2ae22d83dcee6b6235f4b5dc41413f2c3cba174d9dd">
+        <!ENTITY version   "2027.01.02b1">
+        <!ENTITY sha256    "93dc89bea329af8635a4fea0f364d01d39aec41cd17a0a362c1b8dcaea6572dc">
         <!ENTITY launch    "Settings/AB.Beta.Main">
         <!ENTITY plugdir   "/usr/local/emhttp/plugins/&name;">
         <!ENTITY github    "Commifreak/unraid-appdata.backup">
@@ -16,6 +16,9 @@
     <CHANGES>
         <![CDATA[
         ➕New  🩹Fix 🔧Change
+###2027.01.02b1
+- 🩹 Fix a restore deleting a running temporary container (`docker run --rm`): it is left running and not restored, and the log says how to restore it
+- 🩹 Fix a restore writing over the data of running containers when Docker does not answer: no container is restored then, and the log says so
 ###2027.01.01b1
 - 🩹 Fix the backup failing when a temporary container (`docker run --rm`) ends during the Pre-run script
 - 🩹 Fix a run stopping temporary containers, so that Docker deleted them. To back one up, set Skip stopping of container? to Yes
